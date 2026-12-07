@@ -1,0 +1,38 @@
+"""Local data paths. Vault material never lives in the git checkout."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+APP_NAME = "linux-mcp-manager"
+
+
+def data_dir() -> Path:
+    override = os.environ.get("LINUX_MCP_DATA_DIR")
+    if override:
+        path = Path(override).expanduser()
+    else:
+        base = os.environ.get("APPDATA")
+        if base:
+            path = Path(base) / APP_NAME
+        else:
+            path = Path.home() / ".linux-mcp-manager"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def vault_path() -> Path:
+    return data_dir() / "credentials.vault"
+
+
+def vault_meta_path() -> Path:
+    return data_dir() / "vault.meta.json"
+
+
+def dpapi_key_path() -> Path:
+    return data_dir() / "master.key.dpapi"
+
+
+def known_hosts_path() -> Path:
+    return data_dir() / "known_hosts"

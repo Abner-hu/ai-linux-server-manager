@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "linux-mcp-manager": {
+      "command": "C:\\Projects\\ai-linux-server-manager\\dist\\linux-mcp-manager.exe",
+      "args": []
+    }
+  }
+}
