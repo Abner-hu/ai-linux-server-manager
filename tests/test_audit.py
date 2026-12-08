@@ -18,6 +18,14 @@ def test_vault_add_logs_metadata_not_secret(isolated_vault):
     assert "192.168.65.100" in text
 
 
+def test_record_event_redacts_verification_code(isolated_vault):
+    record_event("otp", "accepted", verification_code="123456", credential_name="titan")
+    text = ops_log_path().read_text(encoding="utf-8")
+    assert "123456" not in text
+    assert "has_verification_code" in text
+    assert '"verification_code"' not in text
+
+
 def test_record_event_redacts_password_fields(isolated_vault):
     record_event("ssh", "run_command", command="whoami", stdout="debian", password=SECRET)
     text = ops_log_path().read_text(encoding="utf-8")

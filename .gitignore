@@ -30,6 +30,8 @@ known_hosts
 ops.log
 ops.log.*
 *.log
+otp.secret
+sudo_grace.json
 
 # Local Nuitka / compiler artifacts
 *.exe

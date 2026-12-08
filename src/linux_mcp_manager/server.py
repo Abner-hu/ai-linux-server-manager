@@ -11,6 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
 from linux_mcp_manager import __version__
+from linux_mcp_manager.otp import InvalidVerificationCode, PERIOD_SECONDS, gate_ssh
 from linux_mcp_manager.ssh_ops import (
     SshError,
     disk_usage,
@@ -30,9 +31,13 @@ Linux MCP Manager talks to Linux hosts over SSH using named credentials stored i
 local encrypted vault. Never put passwords, private keys, or passphrases in MCP client
 config, chat responses, or logs.
 
-Use credentials_add to store a secret once, then pass only credential_name to SSH tools.
+Use credentials_add to store a secret once, then pass credential_name to SSH tools.
+SSH login tools require verification_code: the current 6-digit code from the Qt
+credential window (refreshes every 3 minutes). If a tool returns needs_verification_code,
+ask the user for the code on screen and retry. Root/sudo also needs that code unless a
+successful sudo with the code happened in the last five minutes.
 credentials_list and vault_status return metadata only — they never include secret values.
-Do not echo passwords, keys, or passphrases that the user supplies to credentials_add.
+Do not echo passwords, keys, passphrases, or verification codes.
 """.strip()
 
 
@@ -45,10 +50,29 @@ def _ok(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _raise(exc: BaseException) -> None:
+    if isinstance(exc, InvalidVerificationCode):
+        raise ToolError(str(exc)) from None
     if isinstance(exc, (VaultError, SshError, ToolError)):
         raise ToolError(str(exc)) from None
     log.exception("Internal error")
     raise ToolError(f"Internal error: {type(exc).__name__}") from None
+
+
+def _gated_record(
+    credential_name: str,
+    verification_code: str | None,
+    command: str | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    record = get_vault().get_record(credential_name)
+    prompt = gate_ssh(
+        verification_code=verification_code,
+        credential_name=credential_name,
+        username=str(record.get("username") or ""),
+        command=command,
+    )
+    if prompt:
+        return None, prompt
+    return record, None
 
 
 def create_server() -> MCPServer:
@@ -66,7 +90,10 @@ def create_server() -> MCPServer:
     )
     def vault_status() -> dict[str, Any]:
         try:
-            return _ok(get_vault().status())
+            status = get_vault().status()
+            status["otp_period_seconds"] = PERIOD_SECONDS
+            status["otp_digits"] = 6
+            return _ok(status)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
             raise
@@ -171,12 +198,15 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="ssh_test",
-        description="Connect with a stored credential and return hostname/uname plus host-key fingerprint. No secrets.",
+        description="Connect with a stored credential. Requires verification_code from the credential window. No secrets.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def ssh_test(credential_name: str) -> dict[str, Any]:
+    def ssh_test(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
         try:
-            record = get_vault().get_record(credential_name)
+            record, prompt = _gated_record(credential_name, verification_code)
+            if prompt:
+                return prompt
+            assert record is not None
             return test_connection(record)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
@@ -184,13 +214,21 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="ssh_run",
-        description="Run a command on the Linux host identified by credential_name. Output is size-capped; stored secrets are redacted.",
+        description="Run a command on the Linux host. Requires verification_code. Root/sudo returns a prompt for the current code unless sudo was verified in the last 5 minutes.",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True),
     )
-    def ssh_run(credential_name: str, command: str, timeout_seconds: int = 20) -> dict[str, Any]:
+    def ssh_run(
+        credential_name: str,
+        command: str,
+        timeout_seconds: int = 20,
+        verification_code: str | None = None,
+    ) -> dict[str, Any]:
         try:
             timeout = max(1, min(int(timeout_seconds), 120))
-            record = get_vault().get_record(credential_name)
+            record, prompt = _gated_record(credential_name, verification_code, command=command)
+            if prompt:
+                return prompt
+            assert record is not None
             return run_command(record, command, timeout=timeout)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
@@ -201,9 +239,13 @@ def create_server() -> MCPServer:
         description="List top processes on the host (ps aux). Uses stored credential_name.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_processes(credential_name: str) -> dict[str, Any]:
+    def linux_processes(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
         try:
-            return list_processes(get_vault().get_record(credential_name))
+            record, prompt = _gated_record(credential_name, verification_code)
+            if prompt:
+                return prompt
+            assert record is not None
+            return list_processes(record)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
             raise
@@ -213,9 +255,13 @@ def create_server() -> MCPServer:
         description="List running services (systemctl, with service --status-all fallback).",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_services(credential_name: str) -> dict[str, Any]:
+    def linux_services(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
         try:
-            return list_services(get_vault().get_record(credential_name))
+            record, prompt = _gated_record(credential_name, verification_code)
+            if prompt:
+                return prompt
+            assert record is not None
+            return list_services(record)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
             raise
@@ -225,9 +271,13 @@ def create_server() -> MCPServer:
         description="Show disk usage (df -hT) on the host identified by credential_name.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_disk(credential_name: str) -> dict[str, Any]:
+    def linux_disk(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
         try:
-            return disk_usage(get_vault().get_record(credential_name))
+            record, prompt = _gated_record(credential_name, verification_code)
+            if prompt:
+                return prompt
+            assert record is not None
+            return disk_usage(record)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
             raise
@@ -237,9 +287,13 @@ def create_server() -> MCPServer:
         description="Show memory usage (free -h and /proc/meminfo) on the host identified by credential_name.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_memory(credential_name: str) -> dict[str, Any]:
+    def linux_memory(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
         try:
-            return memory_usage(get_vault().get_record(credential_name))
+            record, prompt = _gated_record(credential_name, verification_code)
+            if prompt:
+                return prompt
+            assert record is not None
+            return memory_usage(record)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
             raise
@@ -252,9 +306,17 @@ def create_server() -> MCPServer:
         ),
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_read_file(credential_name: str, path: str) -> dict[str, Any]:
+    def linux_read_file(
+        credential_name: str,
+        path: str,
+        verification_code: str | None = None,
+    ) -> dict[str, Any]:
         try:
-            return read_file(get_vault().get_record(credential_name), path)
+            record, prompt = _gated_record(credential_name, verification_code)
+            if prompt:
+                return prompt
+            assert record is not None
+            return read_file(record, path)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
             raise

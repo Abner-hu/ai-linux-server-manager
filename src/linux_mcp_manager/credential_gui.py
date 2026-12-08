@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import sys
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from linux_mcp_manager.audit import record_event
 from linux_mcp_manager.credential_ops import public_summary, save_credential
+from linux_mcp_manager.otp import display_state
 from linux_mcp_manager.vault import Vault, VaultError
 
 log = logging.getLogger("linux_mcp_manager.credential_gui")
@@ -33,14 +35,35 @@ class CredentialWindow(QMainWindow):
         super().__init__()
         self.vault = vault or Vault()
         self.setWindowTitle("Linux MCP Manager — Credentials")
-        self.resize(720, 460)
+        self.resize(720, 560)
         self._build()
         self._refresh_list()
+        self._otp_timer = QTimer(self)
+        self._otp_timer.timeout.connect(self._refresh_otp)
+        self._otp_timer.start(1000)
+        self._refresh_otp()
 
     def _build(self) -> None:
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
+
+        otp_box = QWidget()
+        otp_layout = QVBoxLayout(otp_box)
+        otp_layout.setContentsMargins(0, 0, 0, 8)
+        otp_caption = QLabel("Verification code (give this to the AI for SSH / sudo)")
+        self.otp_code_label = QLabel("------")
+        otp_font = QFont("Consolas")
+        otp_font.setPointSize(28)
+        otp_font.setBold(True)
+        self.otp_code_label.setFont(otp_font)
+        self.otp_code_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.otp_remain_label = QLabel("Refreshes every 3 minutes")
+        self.otp_remain_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        otp_layout.addWidget(otp_caption)
+        otp_layout.addWidget(self.otp_code_label)
+        otp_layout.addWidget(self.otp_remain_label)
+        layout.addWidget(otp_box)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         layout.addWidget(splitter, 1)
@@ -110,6 +133,12 @@ class CredentialWindow(QMainWindow):
         path_label = QLabel(f"Encrypted vault: {self.vault.path}")
         path_label.setStyleSheet("color: #555;")
         layout.addWidget(path_label)
+
+    def _refresh_otp(self) -> None:
+        state = display_state()
+        self.otp_code_label.setText(state["code"])
+        remain = int(state["seconds_remaining"])
+        self.otp_remain_label.setText(f"Refreshes in {remain}s (every 3 minutes)")
 
     def _browse_key(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(self, "Select private key file")

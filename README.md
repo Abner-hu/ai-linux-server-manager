@@ -68,6 +68,8 @@ C:\Projects\ai-linux-server-manager\dist\linux-mcp-credentials.exe
 
 Fill name, host, port, username, and a password and/or key path, then Save. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`). Password fields are masked. Saved names appear in the list; selecting one loads metadata only (secrets are not shown).
 
+The window also shows a **6-digit verification code** that refreshes every **3 minutes**. MCP SSH tools need this code (`verification_code`). If a tool returns `needs_verification_code`, read the code on this window and retry. Root/`sudo` uses the same code; after a successful sudo with the code, sudo skips the code for **5 minutes**. SSH login still needs the current code. The code is never written to `ops.log`.
+
 CLI (hidden prompt in your own PowerShell) still works:
 
 ```powershell
@@ -92,8 +94,9 @@ Cursor can also call the MCP tool `credentials_add` after this server is enabled
 
 1. `credentials_add` with `name`, `host`, `username`, and either `password` or `private_key` / `private_key_path` (the path is read once; the key is stored in the vault).
 2. `credentials_list` — metadata only, no secrets.
-3. `ssh_test` with `credential_name`.
-4. `linux_disk`, `linux_memory`, `linux_processes`, `linux_services`, `ssh_run`, or `linux_read_file`.
+3. Keep the credential window open so you can read the 6-digit verification code.
+4. `ssh_test` with `credential_name` and `verification_code`.
+5. `linux_disk`, `linux_memory`, `linux_processes`, `linux_services`, `ssh_run`, or `linux_read_file` — same `verification_code`. Root/`sudo` returns `needs_verification_code` unless sudo was verified in the last 5 minutes.
 
 `credentials_update` / `credentials_delete` change the vault. List and status responses never include passwords, key material, or passphrases.
 
@@ -202,18 +205,31 @@ python scripts\build_nuitka.py --mode standalone
 | `credentials_list` | Metadata only |
 | `credentials_update` | Change host/user/secret fields; secrets not returned |
 | `credentials_delete` | Remove a named credential |
-| `ssh_test` | Connect; hostname/uname + host-key fingerprint |
-| `ssh_run` | Run a command (timeout and output cap) |
-| `linux_processes` | `ps aux` |
-| `linux_services` | `systemctl` or `service --status-all` |
-| `linux_disk` | `df -hT` |
-| `linux_memory` | `free -h` / `/proc/meminfo` |
-| `linux_read_file` | Small absolute paths; blocks private keys and shadow files |
+| `ssh_test` | Connect; requires `verification_code` from the credential window |
+| `ssh_run` | Run a command; requires `verification_code`. Root/sudo prompts for the code unless sudo was verified in the last 5 minutes |
+| `linux_processes` | `ps aux` (requires `verification_code`) |
+| `linux_services` | `systemctl` or `service --status-all` (requires `verification_code`) |
+| `linux_disk` | `df -hT` (requires `verification_code`) |
+| `linux_memory` | `free -h` / `/proc/meminfo` (requires `verification_code`) |
+| `linux_read_file` | Small absolute paths; blocks private keys and shadow files (requires `verification_code`) |
+
+## Verification code (OTP)
+
+The Qt6 credential window shows a **6-digit code** that refreshes every **3 minutes** (countdown on screen). The MCP server and the window share the same secret (Windows Credential Manager `otp-secret`, or `LINUX_MCP_OTP_SECRET` in the user environment — never in MCP client config).
+
+| Rule | Behavior |
+| --- | --- |
+| SSH with a stored credential | The AI must pass the **current** code as `verification_code`. Missing code → tool result `{ok: false, needs_verification_code: true, reason: "ssh_login", prompt: ...}`. Wrong/expired code → tool error. |
+| Root or `sudo` | Same prompt with `reason: "sudo"` so the user can read the window and the AI can retry. |
+| After a successful sudo with the code | Further **sudo** calls skip the code for **5 minutes**. SSH login still needs the current code. |
+| Logs | The code is never written to `ops.log` or tool results. |
+
+Previous 3-minute window is accepted so a code that just rotated still works once.
 
 ## Safety notes
 
 - Use this only against hosts you are authorized to manage.
 - `linux_read_file` refuses `/etc/shadow`, sudoers, and private key material.
 - Stored secret strings are redacted if they appear in command output.
-- Logs go to **stderr** so they cannot corrupt the stdio MCP stream. The durable ops log is `%APPDATA%\linux-mcp-manager\ops.log` (no secrets).
+- Logs go to **stderr** so they cannot corrupt the stdio MCP stream. The durable ops log is `%APPDATA%\linux-mcp-manager\ops.log` (no passwords, keys, or verification codes).
 - Do not commit `%APPDATA%\linux-mcp-manager\` or any `.vault` / key files.

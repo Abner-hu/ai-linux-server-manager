@@ -15,6 +15,10 @@ SECRET_FIELD_NAMES = frozenset(
         "token",
         "master_key",
         "vault_key",
+        "verification_code",
+        "otp",
+        "otp_code",
+        "otp_secret",
     }
 )
 

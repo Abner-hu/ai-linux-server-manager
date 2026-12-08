@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
 from linux_mcp_manager.server import create_server
 from linux_mcp_manager.vault import Vault
 
@@ -41,3 +44,51 @@ def test_credentials_tools_roundtrip_without_secrets():
     assert "lab-password-value" not in dumped
     listed = json.dumps(vault.list_credentials())
     assert "lab-password-value" not in listed
+
+
+def _structured(result) -> dict:
+    payload = result.structured_content
+    assert isinstance(payload, dict)
+    return payload
+
+
+@pytest.mark.anyio
+async def test_vault_status_includes_otp_metadata():
+    server = create_server()
+    payload = _structured(await server.call_tool("vault_status", {}))
+    assert payload["otp_period_seconds"] == 180
+    assert payload["otp_digits"] == 6
+
+
+@pytest.mark.anyio
+async def test_ssh_test_prompts_for_verification_code(isolated_vault):
+    Vault().add(name="lab", host="127.0.0.1", username="lab", password="lab-password-value")
+    server = create_server()
+    payload = _structured(await server.call_tool("ssh_test", {"credential_name": "lab"}))
+    assert payload["ok"] is False
+    assert payload["needs_verification_code"] is True
+    assert payload["reason"] == "ssh_login"
+    dumped = json.dumps(payload)
+    assert "lab-password-value" not in dumped
+
+
+@pytest.mark.anyio
+async def test_ssh_run_sudo_prompts_for_code(isolated_vault):
+    Vault().add(name="lab", host="127.0.0.1", username="lab", password="lab-password-value")
+    server = create_server()
+    payload = _structured(
+        await server.call_tool("ssh_run", {"credential_name": "lab", "command": "sudo whoami"})
+    )
+    assert payload["needs_verification_code"] is True
+    assert payload["reason"] == "sudo"
+
+
+@pytest.mark.anyio
+async def test_ssh_test_rejects_bad_code(isolated_vault):
+    Vault().add(name="lab", host="127.0.0.1", username="lab", password="lab-password-value")
+    server = create_server()
+    with pytest.raises(ToolError, match="invalid or expired"):
+        await server.call_tool(
+            "ssh_test",
+            {"credential_name": "lab", "verification_code": "000000"},
+        )
