@@ -48,6 +48,28 @@ For tests or a disposable directory:
 $env:LINUX_MCP_DATA_DIR = "C:\Users\<you>\AppData\Local\Temp\linux-mcp-dev"
 ```
 
+## Add a credential (do this on the laptop)
+
+Do **not** paste passwords into chat. Open **your own** PowerShell window:
+
+```powershell
+cd C:\Projects\ai-linux-server-manager
+
+# Key auth (this machine already has %USERPROFILE%\.ssh\id_ed25519)
+.\.venv\Scripts\python.exe -m linux_mcp_manager add-credential --name lan65 --host 192.168.65.100 --username YOUR_LINUX_USER --key-path $env:USERPROFILE\.ssh\id_ed25519
+
+# Or password auth (the prompt hides what you type)
+.\.venv\Scripts\python.exe -m linux_mcp_manager add-credential --name lan65 --host 192.168.65.100 --username YOUR_LINUX_USER
+```
+
+Replace `YOUR_LINUX_USER` with the Linux login (`root`, `ubuntu`, …). Then:
+
+```powershell
+.\.venv\Scripts\python.exe -m linux_mcp_manager list-credentials
+```
+
+Cursor can also call the MCP tool `credentials_add` after this server is enabled in MCP settings. Same fields; still do not put the password in chat.
+
 ### Typical first use from an MCP client
 
 1. `credentials_add` with `name`, `host`, `username`, and either `password` or `private_key` / `private_key_path` (the path is read once; the key is stored in the vault).

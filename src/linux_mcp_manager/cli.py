@@ -1,0 +1,73 @@
+"""Local CLI for vault operations. Default process entry still runs the MCP server."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from getpass import getpass
+
+from linux_mcp_manager.vault import Vault, VaultError
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="linux-mcp-manager",
+        description="Linux MCP Manager. No arguments: start the stdio MCP server. Subcommands manage the local vault.",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    add = sub.add_parser("add-credential", help="Add a named SSH credential to the encrypted vault.")
+    add.add_argument("--name", required=True, help="Short name, e.g. lan65")
+    add.add_argument("--host", required=True, help="Linux host, e.g. 192.168.65.100")
+    add.add_argument("--username", required=True, help="SSH username on that host")
+    add.add_argument("--port", type=int, default=22)
+    add.add_argument("--key-path", dest="key_path", help="Local private key file to import once into the vault")
+
+    sub.add_parser("list-credentials", help="List credential names and hosts. Never prints secrets.")
+    sub.add_parser("vault-status", help="Show vault path and credential names.")
+
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 2
+
+    vault = Vault()
+    try:
+        if args.command == "add-credential":
+            return _add(vault, args)
+        if args.command == "list-credentials":
+            print(json.dumps({"credentials": vault.list_credentials()}, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "vault-status":
+            print(json.dumps(vault.status(), ensure_ascii=False, indent=2))
+            return 0
+    except VaultError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 2
+
+
+def _add(vault: Vault, args: argparse.Namespace) -> int:
+    password = None
+    passphrase = None
+    key_path = args.key_path
+    if key_path:
+        entered = getpass("Key passphrase (empty if none): ")
+        passphrase = entered or None
+    else:
+        password = getpass("SSH password (input hidden): ")
+        if not password:
+            print("Password is empty. Use --key-path for key auth.", file=sys.stderr)
+            return 1
+    public = vault.add(
+        name=args.name,
+        host=args.host,
+        username=args.username,
+        port=args.port,
+        password=password,
+        private_key_path=key_path,
+        passphrase=passphrase,
+    )
+    print(json.dumps(public, ensure_ascii=False, indent=2))
+    return 0
