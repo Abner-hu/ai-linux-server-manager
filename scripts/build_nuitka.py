@@ -31,21 +31,23 @@ TARGETS = {
             "nacl",
             "bcrypt",
         ],
-        "nofollow": ["pytest", "nuitka", "pygments", "tkinter", "IPython"],
+        "nofollow": ["pytest", "nuitka", "pygments", "tkinter", "IPython", "PySide6", "PyQt6"],
     },
     "credentials": {
         "entry": SRC / "linux_mcp_manager" / "credential_gui.py",
         "filename": "linux-mcp-credentials.exe",
         "console": "disable",
-        "plugins": ["tk-inter"],
+        "plugins": ["pyside6"],
         "include_packages": [
             "linux_mcp_manager",
             "keyring",
             "keyring.backends",
             "cryptography",
+            "PySide6",
+            "shiboken6",
         ],
-        "include_modules": ["tkinter", "tkinter.ttk", "tkinter.filedialog", "tkinter.messagebox"],
-        "nofollow": ["pytest", "nuitka", "mcp", "paramiko", "pygments", "IPython"],
+        "include_modules": [],
+        "nofollow": ["pytest", "nuitka", "mcp", "paramiko", "pygments", "IPython", "tkinter", "PyQt6"],
     },
 }
 

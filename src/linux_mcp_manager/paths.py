@@ -36,3 +36,7 @@ def dpapi_key_path() -> Path:
 
 def known_hosts_path() -> Path:
     return data_dir() / "known_hosts"
+
+
+def ops_log_path() -> Path:
+    return data_dir() / "ops.log"

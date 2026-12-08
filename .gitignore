@@ -27,6 +27,9 @@ master.key.dpapi
 credentials.vault
 vault.meta.json
 known_hosts
+ops.log
+ops.log.*
+*.log
 
 # Local Nuitka / compiler artifacts
 *.exe

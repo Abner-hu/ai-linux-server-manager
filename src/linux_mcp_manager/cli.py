@@ -7,6 +7,7 @@ import json
 import sys
 from getpass import getpass
 
+from linux_mcp_manager.audit import record_event
 from linux_mcp_manager.vault import Vault, VaultError
 
 
@@ -37,10 +38,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "add-credential":
             return _add(vault, args)
         if args.command == "list-credentials":
-            print(json.dumps({"credentials": vault.list_credentials()}, ensure_ascii=False, indent=2))
+            items = vault.list_credentials()
+            record_event("cli", "list", names=[item["name"] for item in items], count=len(items))
+            print(json.dumps({"credentials": items}, ensure_ascii=False, indent=2))
             return 0
         if args.command == "vault-status":
-            print(json.dumps(vault.status(), ensure_ascii=False, indent=2))
+            status = vault.status()
+            record_event("cli", "vault_status", names=status.get("names"), count=status.get("credential_count"))
+            print(json.dumps(status, ensure_ascii=False, indent=2))
             return 0
     except VaultError as exc:
         print(str(exc), file=sys.stderr)

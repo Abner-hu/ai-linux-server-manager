@@ -1,229 +1,214 @@
-"""Windows dialog to add/update named vault credentials. Secrets are not logged."""
+"""Qt6 credential window (PySide6). Secrets are never logged or shown after save."""
 
 from __future__ import annotations
 
 import logging
 import sys
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-from typing import Any
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
 
+from linux_mcp_manager.audit import record_event
+from linux_mcp_manager.credential_ops import public_summary, save_credential
 from linux_mcp_manager.vault import Vault, VaultError
 
 log = logging.getLogger("linux_mcp_manager.credential_gui")
 
 
-def save_credential(
-    *,
-    name: str,
-    host: str,
-    username: str,
-    port: int = 22,
-    password: str | None = None,
-    key_path: str | None = None,
-    passphrase: str | None = None,
-    vault: Vault | None = None,
-) -> dict[str, Any]:
-    """Add or update a named credential. Empty secret fields are left unchanged on update."""
-    vault = vault or Vault()
-    name = (name or "").strip()
-    host = (host or "").strip()
-    username = (username or "").strip()
-    password = password or None
-    key_path = (key_path or "").strip() or None
-    passphrase = passphrase or None
-    existing = {item["name"] for item in vault.list_credentials()}
-    if name in existing:
-        public = vault.update(
-            name=name,
-            host=host or None,
-            username=username or None,
-            port=port,
-            password=password,
-            private_key_path=key_path,
-            passphrase=passphrase,
-        )
-        log.info("Updated credential %s via GUI", name)
-        return public
-    public = vault.add(
-        name=name,
-        host=host,
-        username=username,
-        port=port,
-        password=password,
-        private_key_path=key_path,
-        passphrase=passphrase,
-    )
-    log.info("Added credential %s via GUI", name)
-    return public
-
-
-def public_summary(public: dict[str, Any]) -> str:
-    auth = public.get("auth_type") or "unknown"
-    return (
-        f"Saved {public.get('name')!r} → {public.get('username')}@{public.get('host')}:"
-        f"{public.get('port')} ({auth})"
-    )
-
-
-class CredentialApp(ttk.Frame):
-    def __init__(self, master: tk.Tk, vault: Vault | None = None) -> None:
-        super().__init__(master, padding=12)
+class CredentialWindow(QMainWindow):
+    def __init__(self, vault: Vault | None = None) -> None:
+        super().__init__()
         self.vault = vault or Vault()
-        self.pack(fill=tk.BOTH, expand=True)
-        master.title("Linux MCP Manager — Credentials")
-        master.minsize(520, 420)
-        master.resizable(True, True)
+        self.setWindowTitle("Linux MCP Manager — Credentials")
+        self.resize(720, 460)
         self._build()
         self._refresh_list()
 
     def _build(self) -> None:
-        outer = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
-        outer.pack(fill=tk.BOTH, expand=True)
+        root = QWidget()
+        self.setCentralWidget(root)
+        layout = QVBoxLayout(root)
 
-        left = ttk.Frame(outer, padding=(0, 0, 8, 0))
-        right = ttk.Frame(outer)
-        outer.add(left, weight=1)
-        outer.add(right, weight=2)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        layout.addWidget(splitter, 1)
 
-        ttk.Label(left, text="Saved names").pack(anchor=tk.W)
-        self.listbox = tk.Listbox(left, height=16, exportselection=False)
-        self.listbox.pack(fill=tk.BOTH, expand=True)
-        self.listbox.bind("<<ListboxSelect>>", self._on_select)
-        ttk.Button(left, text="Refresh", command=self._refresh_list).pack(fill=tk.X, pady=(6, 0))
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.addWidget(QLabel("Saved names"))
+        self.list_widget = QListWidget()
+        self.list_widget.currentTextChanged.connect(self._on_select)
+        left_layout.addWidget(self.list_widget, 1)
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self._refresh_list)
+        left_layout.addWidget(refresh)
+        splitter.addWidget(left)
 
-        form = ttk.Frame(right)
-        form.pack(fill=tk.BOTH, expand=True)
-        self.vars = {
-            "name": tk.StringVar(),
-            "host": tk.StringVar(),
-            "port": tk.StringVar(value="22"),
-            "username": tk.StringVar(),
-            "password": tk.StringVar(),
-            "key_path": tk.StringVar(),
-            "passphrase": tk.StringVar(),
-        }
-        rows = (
-            ("Name", "name", False),
-            ("Host", "host", False),
-            ("Port", "port", False),
-            ("Username", "username", False),
-            ("Password", "password", True),
-            ("Key path", "key_path", False),
-            ("Key passphrase", "passphrase", True),
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        form = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.host_edit = QLineEdit()
+        self.port_edit = QLineEdit("22")
+        self.username_edit = QLineEdit()
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_path_edit = QLineEdit()
+        self.passphrase_edit = QLineEdit()
+        self.passphrase_edit.setEchoMode(QLineEdit.EchoMode.Password)
+
+        key_row = QWidget()
+        key_row_layout = QHBoxLayout(key_row)
+        key_row_layout.setContentsMargins(0, 0, 0, 0)
+        key_row_layout.addWidget(self.key_path_edit, 1)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse_key)
+        key_row_layout.addWidget(browse)
+
+        form.addRow("Name", self.name_edit)
+        form.addRow("Host", self.host_edit)
+        form.addRow("Port", self.port_edit)
+        form.addRow("Username", self.username_edit)
+        form.addRow("Password", self.password_edit)
+        form.addRow("Key path", key_row)
+        form.addRow("Key passphrase", self.passphrase_edit)
+        right_layout.addLayout(form)
+
+        hint = QLabel(
+            "Password fields are masked. Empty secrets on an existing name leave the stored secret unchanged."
         )
-        for row, (label, key, secret) in enumerate(rows):
-            ttk.Label(form, text=label).grid(row=row, column=0, sticky=tk.W, pady=3)
-            show = "*" if secret else ""
-            entry = ttk.Entry(form, textvariable=self.vars[key], show=show, width=36)
-            entry.grid(row=row, column=1, sticky=tk.EW, pady=3, padx=(8, 0))
-            if key == "key_path":
-                ttk.Button(form, text="Browse…", command=self._browse_key).grid(
-                    row=row, column=2, padx=(6, 0)
-                )
-        form.columnconfigure(1, weight=1)
+        hint.setWordWrap(True)
+        right_layout.addWidget(hint)
 
-        hint = ttk.Label(
-            right,
-            text="Password and key fields are hidden. Empty secrets on an existing name leave the stored secret unchanged.",
-            wraplength=360,
-        )
-        hint.pack(fill=tk.X, pady=(8, 4))
+        buttons = QHBoxLayout()
+        save = QPushButton("Save")
+        save.clicked.connect(self._save)
+        clear = QPushButton("Clear form")
+        clear.clicked.connect(self._clear)
+        buttons.addWidget(save)
+        buttons.addWidget(clear)
+        buttons.addStretch(1)
+        right_layout.addLayout(buttons)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 2)
 
-        buttons = ttk.Frame(right)
-        buttons.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(buttons, text="Save", command=self._save).pack(side=tk.LEFT)
-        ttk.Button(buttons, text="Clear form", command=self._clear).pack(side=tk.LEFT, padx=6)
-
-        self.status = ttk.Label(self, text="")
-        self.status.pack(fill=tk.X, pady=(10, 0))
-
-        vault_path = str(self.vault.path)
-        ttk.Label(self, text=f"Vault: {vault_path}", foreground="#555").pack(anchor=tk.W, pady=(4, 0))
+        self.status = QLabel("")
+        layout.addWidget(self.status)
+        path_label = QLabel(f"Vault: {self.vault.path}")
+        path_label.setStyleSheet("color: #555;")
+        layout.addWidget(path_label)
 
     def _browse_key(self) -> None:
-        path = filedialog.askopenfilename(title="Select private key file")
+        path, _filter = QFileDialog.getOpenFileName(self, "Select private key file")
         if path:
-            self.vars["key_path"].set(path)
+            self.key_path_edit.setText(path)
 
     def _refresh_list(self) -> None:
         try:
             items = self.vault.list_credentials()
         except VaultError as exc:
-            self.status.configure(text=str(exc))
+            self.status.setText(str(exc))
             return
-        self.listbox.delete(0, tk.END)
+        self.list_widget.blockSignals(True)
+        self.list_widget.clear()
         for item in items:
-            self.listbox.insert(tk.END, item["name"])
-        self.status.configure(text=f"{len(items)} credential(s) in vault")
+            self.list_widget.addItem(item["name"])
+        self.list_widget.blockSignals(False)
+        self.status.setText(f"{len(items)} credential(s) in vault")
+        record_event("gui", "list", names=[item["name"] for item in items], count=len(items))
 
-    def _on_select(self, _event: object = None) -> None:
-        selection = self.listbox.curselection()
-        if not selection:
+    def _on_select(self, name: str) -> None:
+        if not name:
             return
-        name = self.listbox.get(selection[0])
         try:
             public = self.vault.get_public(name)
         except VaultError as exc:
-            self.status.configure(text=str(exc))
+            self.status.setText(str(exc))
             return
-        self.vars["name"].set(str(public.get("name") or ""))
-        self.vars["host"].set(str(public.get("host") or ""))
-        self.vars["port"].set(str(public.get("port") or 22))
-        self.vars["username"].set(str(public.get("username") or ""))
-        self.vars["password"].set("")
-        self.vars["key_path"].set("")
-        self.vars["passphrase"].set("")
-        self.status.configure(text=f"Loaded {name!r} (secrets not shown)")
+        self.name_edit.setText(str(public.get("name") or ""))
+        self.host_edit.setText(str(public.get("host") or ""))
+        self.port_edit.setText(str(public.get("port") or 22))
+        self.username_edit.setText(str(public.get("username") or ""))
+        self.password_edit.clear()
+        self.key_path_edit.clear()
+        self.passphrase_edit.clear()
+        self.status.setText(f"Loaded {name!r} (secrets not shown)")
+        record_event(
+            "gui",
+            "load",
+            name=public.get("name"),
+            host=public.get("host"),
+            username=public.get("username"),
+            port=public.get("port"),
+            auth_type=public.get("auth_type"),
+        )
 
     def _clear(self) -> None:
-        for key, var in self.vars.items():
-            var.set("22" if key == "port" else "")
-        self.listbox.selection_clear(0, tk.END)
-        self.status.configure(text="Form cleared")
+        self.name_edit.clear()
+        self.host_edit.clear()
+        self.port_edit.setText("22")
+        self.username_edit.clear()
+        self.password_edit.clear()
+        self.key_path_edit.clear()
+        self.passphrase_edit.clear()
+        self.list_widget.clearSelection()
+        self.status.setText("Form cleared")
 
     def _save(self) -> None:
         try:
-            port = int((self.vars["port"].get() or "22").strip())
+            port = int((self.port_edit.text() or "22").strip())
         except ValueError:
-            messagebox.showerror("Credentials", "Port must be an integer.")
+            QMessageBox.critical(self, "Credentials", "Port must be an integer.")
             return
         try:
             public = save_credential(
-                name=self.vars["name"].get(),
-                host=self.vars["host"].get(),
-                username=self.vars["username"].get(),
+                name=self.name_edit.text(),
+                host=self.host_edit.text(),
+                username=self.username_edit.text(),
                 port=port,
-                password=self.vars["password"].get() or None,
-                key_path=self.vars["key_path"].get() or None,
-                passphrase=self.vars["passphrase"].get() or None,
+                password=self.password_edit.text() or None,
+                key_path=self.key_path_edit.text() or None,
+                passphrase=self.passphrase_edit.text() or None,
                 vault=self.vault,
             )
         except VaultError as exc:
-            messagebox.showerror("Credentials", str(exc))
-            self.status.configure(text=str(exc))
+            record_event("gui", "save", ok=False, error=str(exc), name=self.name_edit.text().strip())
+            QMessageBox.critical(self, "Credentials", str(exc))
+            self.status.setText(str(exc))
             return
         except Exception as exc:  # noqa: BLE001
             log.exception("GUI save failed")
-            messagebox.showerror("Credentials", f"{type(exc).__name__}")
+            record_event("gui", "save", ok=False, error=type(exc).__name__)
+            QMessageBox.critical(self, "Credentials", type(exc).__name__)
             return
-        self.vars["password"].set("")
-        self.vars["passphrase"].set("")
+        self.password_edit.clear()
+        self.passphrase_edit.clear()
         summary = public_summary(public)
-        self.status.configure(text=summary)
-        messagebox.showinfo("Credentials", summary)
+        record_event("gui", "save", ok=True, **public)
+        self.status.setText(summary)
+        QMessageBox.information(self, "Credentials", summary)
         self._refresh_list()
 
 
 def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
-    root = tk.Tk()
-    try:
-        root.call("tk", "scaling", 1.2)
-    except tk.TclError:
-        pass
-    CredentialApp(root)
-    root.mainloop()
+    app = QApplication.instance() or QApplication(sys.argv)
+    window = CredentialWindow()
+    window.show()
+    raise SystemExit(app.exec())
 
 
 def main() -> None:

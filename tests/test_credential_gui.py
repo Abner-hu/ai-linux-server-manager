@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from linux_mcp_manager.credential_gui import public_summary, save_credential
+from linux_mcp_manager.credential_ops import public_summary, save_credential
 from linux_mcp_manager.vault import Vault, VaultError
 
 

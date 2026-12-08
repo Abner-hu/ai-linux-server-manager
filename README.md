@@ -8,7 +8,7 @@ Stdio **MCP server** for Linux hosts you already administer. AI clients such as 
 - SSH: connect/test, run a command, processes, services, disk, memory
 - Optional remote file read with blocks for shadow files and private keys
 - Encrypted vault at rest; tool results never include secret values
-- Optional **Nuitka** builds: MCP stdio exe and a separate credential-entry GUI exe
+- Optional **Nuitka** builds: MCP stdio exe and a separate **Qt6 (PySide6)** credential-entry exe
 
 ## Install (Windows)
 
@@ -36,11 +36,14 @@ Secrets are **not** stored in this repo, in `mcp.json`, or in Codex `config.toml
 | Piece | Where |
 | --- | --- |
 | Encrypted vault file | `%APPDATA%\linux-mcp-manager\credentials.vault` |
+| Ops log (commands + results, no secrets) | `%APPDATA%\linux-mcp-manager\ops.log` |
 | Host keys | `%APPDATA%\linux-mcp-manager\known_hosts` |
 | Master key (default) | Windows Credential Manager (`linux-mcp-manager` / `vault-key`) |
 | Master key fallback | DPAPI-protected `%APPDATA%\linux-mcp-manager\master.key.dpapi` |
 
 Optional: set **`LINUX_MCP_VAULT_PASSPHRASE`** in your **Windows user environment** if you want a passphrase you control. Do **not** put it in Cursor or Codex MCP config.
+
+SSH/Linux MCP commands and credential-window actions (names, host, user — never passwords) are appended to `ops.log`. When the file exceeds 1 MiB it rotates to `ops.log.1` / `ops.log.2`.
 
 For tests or a disposable directory:
 
@@ -50,9 +53,10 @@ $env:LINUX_MCP_DATA_DIR = "C:\Users\<you>\AppData\Local\Temp\linux-mcp-dev"
 
 ## Add a credential (do this on the laptop)
 
-**Preferred:** run the credential window and type there. Do **not** paste passwords into chat.
+**Preferred:** run the Qt6 credential window and type there. Do **not** paste passwords into chat.
 
 ```powershell
+pip install -e ".[gui]"
 python -m linux_mcp_manager.credential_gui
 ```
 
@@ -172,7 +176,7 @@ Two onefile binaries (built separately):
 | Exe | Role |
 | --- | --- |
 | `dist\linux-mcp-manager.exe` | Stdio MCP server for Cursor/Codex (console) |
-| `dist\linux-mcp-credentials.exe` | Credential window (no console). Type name/host/user/password or key path. Same vault. |
+| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). Type name/host/user/password or key path. Same vault. |
 
 Build only one:
 
@@ -211,5 +215,5 @@ python scripts\build_nuitka.py --mode standalone
 - Use this only against hosts you are authorized to manage.
 - `linux_read_file` refuses `/etc/shadow`, sudoers, and private key material.
 - Stored secret strings are redacted if they appear in command output.
-- Logs go to **stderr** so they cannot corrupt the stdio MCP stream.
+- Logs go to **stderr** so they cannot corrupt the stdio MCP stream. The durable ops log is `%APPDATA%\linux-mcp-manager\ops.log` (no secrets).
 - Do not commit `%APPDATA%\linux-mcp-manager\` or any `.vault` / key files.

@@ -10,6 +10,7 @@ from typing import Any
 import paramiko
 from paramiko.ssh_exception import SSHException
 
+from linux_mcp_manager.audit import record_event
 from linux_mcp_manager.paths import known_hosts_path
 from linux_mcp_manager.redact import looks_like_private_key, redact_text, secrets_from_record
 
@@ -125,18 +126,42 @@ def run_command(record: dict[str, Any], command: str, timeout: int = DEFAULT_TIM
     if "\x00" in command:
         raise SshError("Command contains a null byte.")
     secrets = secrets_from_record(record)
-    client, meta = connect(record, timeout=timeout)
     try:
-        stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
-        stdin.close()
-        out = _read_capped(stdout, MAX_OUTPUT_BYTES)
-        err = _read_capped(stderr, MAX_OUTPUT_BYTES)
-        status = stdout.channel.recv_exit_status()
+        client, meta = connect(record, timeout=timeout)
+        try:
+            stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
+            stdin.close()
+            out = _read_capped(stdout, MAX_OUTPUT_BYTES)
+            err = _read_capped(stderr, MAX_OUTPUT_BYTES)
+            status = stdout.channel.recv_exit_status()
+        finally:
+            client.close()
+    except SshError as exc:
+        record_event(
+            "ssh",
+            "run_command",
+            ok=False,
+            credential_name=record.get("name"),
+            host=record.get("host"),
+            username=record.get("username"),
+            command=command,
+            error=str(exc),
+        )
+        raise
     except Exception as exc:  # noqa: BLE001
-        raise SshError(redact_text(f"{type(exc).__name__}: {exc}", secrets)) from None
-    finally:
-        client.close()
-    return {
+        message = redact_text(f"{type(exc).__name__}: {exc}", secrets)
+        record_event(
+            "ssh",
+            "run_command",
+            ok=False,
+            credential_name=record.get("name"),
+            host=record.get("host"),
+            username=record.get("username"),
+            command=command,
+            error=message,
+        )
+        raise SshError(message) from None
+    payload = {
         **meta,
         "command": command,
         "exit_status": status,
@@ -145,6 +170,20 @@ def run_command(record: dict[str, Any], command: str, timeout: int = DEFAULT_TIM
         "truncated": len(out.encode("utf-8", "replace")) >= MAX_OUTPUT_BYTES
         or len(err.encode("utf-8", "replace")) >= MAX_OUTPUT_BYTES,
     }
+    record_event(
+        "ssh",
+        "run_command",
+        ok=payload["exit_status"] == 0,
+        credential_name=payload.get("credential_name"),
+        host=payload.get("host"),
+        username=payload.get("username"),
+        command=command,
+        exit_status=payload["exit_status"],
+        stdout=payload["stdout"],
+        stderr=payload["stderr"],
+        truncated=payload["truncated"],
+    )
+    return payload
 
 
 def test_connection(record: dict[str, Any]) -> dict[str, Any]:
@@ -221,12 +260,25 @@ def read_file(record: dict[str, Any], remote_path: str) -> dict[str, Any]:
         raise SshError("Refusing to return content that looks like a private key.")
     if len(text.encode("utf-8")) > MAX_FILE_BYTES:
         raise SshError(f"File exceeds the {MAX_FILE_BYTES} byte limit.")
-    return {
+    content = redact_text(text, secrets)
+    payload = {
         **meta,
         "path": remote_path,
         "size_bytes": size,
-        "content": redact_text(text, secrets),
+        "content": content,
     }
+    record_event(
+        "ssh",
+        "read_file",
+        ok=True,
+        credential_name=payload.get("credential_name"),
+        host=payload.get("host"),
+        username=payload.get("username"),
+        path=remote_path,
+        size_bytes=size,
+        content=content,
+    )
+    return payload
 
 
 def _read_capped(channel_file: Any, limit: int) -> str:
