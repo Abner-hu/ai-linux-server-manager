@@ -8,7 +8,7 @@ Stdio **MCP server** for Linux hosts you already administer. AI clients such as 
 - SSH: connect/test, run a command, processes, services, disk, memory
 - Optional remote file read with blocks for shadow files and private keys
 - Encrypted vault at rest; tool results never include secret values
-- Optional **Nuitka** build to a standalone Windows `.exe`
+- Optional **Nuitka** builds: MCP stdio exe and a separate credential-entry GUI exe
 
 ## Install (Windows)
 
@@ -50,7 +50,21 @@ $env:LINUX_MCP_DATA_DIR = "C:\Users\<you>\AppData\Local\Temp\linux-mcp-dev"
 
 ## Add a credential (do this on the laptop)
 
-Do **not** paste passwords into chat. Open **your own** PowerShell window:
+**Preferred:** run the credential window and type there. Do **not** paste passwords into chat.
+
+```powershell
+python -m linux_mcp_manager.credential_gui
+```
+
+After Nuitka:
+
+```powershell
+C:\Projects\ai-linux-server-manager\dist\linux-mcp-credentials.exe
+```
+
+Fill name, host, port, username, and a password and/or key path, then Save. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`). Password fields are masked. Saved names appear in the list; selecting one loads metadata only (secrets are not shown).
+
+CLI (hidden prompt in your own PowerShell) still works:
 
 ```powershell
 cd C:\Projects\ai-linux-server-manager
@@ -153,7 +167,21 @@ pip install -e ".[build]"
 python scripts\build_nuitka.py
 ```
 
-Output: `dist\linux-mcp-manager.exe` (onefile, console enabled so stdio MCP works). Verified with Nuitka 4.4.1 and MSVC 14.5; the exe answers MCP `initialize` / `list_tools` over stdio. First compile is slow. First launch of a onefile build unpacks and can be slower; give Codex `startup_timeout_sec = 60`.
+Two onefile binaries (built separately):
+
+| Exe | Role |
+| --- | --- |
+| `dist\linux-mcp-manager.exe` | Stdio MCP server for Cursor/Codex (console) |
+| `dist\linux-mcp-credentials.exe` | Credential window (no console). Type name/host/user/password or key path. Same vault. |
+
+Build only one:
+
+```powershell
+python scripts\build_nuitka.py --target credentials
+python scripts\build_nuitka.py --target mcp
+```
+
+First compile is slow. First launch of a onefile build unpacks; give Codex `startup_timeout_sec = 60` for the MCP exe.
 
 Folder form instead of a single file:
 

@@ -23,6 +23,7 @@ dev = ["pytest>=8"]
 
 [project.scripts]
 linux-mcp-manager = "linux_mcp_manager.__main__:main"
+linux-mcp-credentials = "linux_mcp_manager.credential_gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

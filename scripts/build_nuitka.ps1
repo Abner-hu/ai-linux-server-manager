@@ -1,4 +1,7 @@
-# Build dist\linux-mcp-manager.exe with Nuitka (standalone onefile, console/stdio).
+# Nuitka onefile builds.
+#   .\scripts\build_nuitka.ps1                  # both exes
+#   .\scripts\build_nuitka.ps1 --target mcp
+#   .\scripts\build_nuitka.ps1 --target credentials
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
