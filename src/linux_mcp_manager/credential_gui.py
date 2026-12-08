@@ -107,7 +107,7 @@ class CredentialWindow(QMainWindow):
 
         self.status = QLabel("")
         layout.addWidget(self.status)
-        path_label = QLabel(f"Vault: {self.vault.path}")
+        path_label = QLabel(f"Encrypted vault: {self.vault.path}")
         path_label.setStyleSheet("color: #555;")
         layout.addWidget(path_label)
 

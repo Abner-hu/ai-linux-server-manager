@@ -59,5 +59,5 @@ def public_summary(public: dict[str, Any]) -> str:
     auth = public.get("auth_type") or "unknown"
     return (
         f"Saved {public.get('name')!r} → {public.get('username')}@{public.get('host')}:"
-        f"{public.get('port')} ({auth})"
+        f"{public.get('port')} ({auth}); secrets encrypted at rest"
     )

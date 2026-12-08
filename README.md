@@ -35,7 +35,7 @@ Secrets are **not** stored in this repo, in `mcp.json`, or in Codex `config.toml
 
 | Piece | Where |
 | --- | --- |
-| Encrypted vault file | `%APPDATA%\linux-mcp-manager\credentials.vault` |
+| Encrypted vault file | `%APPDATA%\linux-mcp-manager\credentials.vault` (Fernet/AES; passwords and keys are never stored as plaintext) |
 | Ops log (commands + results, no secrets) | `%APPDATA%\linux-mcp-manager\ops.log` |
 | Host keys | `%APPDATA%\linux-mcp-manager\known_hosts` |
 | Master key (default) | Windows Credential Manager (`linux-mcp-manager` / `vault-key`) |

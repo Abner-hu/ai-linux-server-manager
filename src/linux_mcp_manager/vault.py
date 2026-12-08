@@ -49,6 +49,8 @@ class Vault:
         return {
             "vault_path": str(self._path),
             "key_backend": self.backend_name,
+            "encrypted_at_rest": True,
+            "cipher": "fernet",
             "credential_count": len(records),
             "names": sorted(records),
             "exists": self._path.exists(),
