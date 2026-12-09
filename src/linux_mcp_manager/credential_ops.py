@@ -55,6 +55,27 @@ def save_credential(
     return public
 
 
+TABLE_COLUMNS = (
+    "name",
+    "host",
+    "port",
+    "username",
+    "auth_type",
+    "has_password",
+    "has_private_key",
+    "has_passphrase",
+)
+
+
+def table_rows(vault: Vault | None = None) -> list[dict[str, Any]]:
+    """Metadata for the credential table. Secret values are never included."""
+    vault = vault or Vault()
+    rows = []
+    for item in vault.list_credentials():
+        rows.append({key: item.get(key) for key in TABLE_COLUMNS})
+    return rows
+
+
 def public_summary(public: dict[str, Any]) -> str:
     auth = public.get("auth_type") or "unknown"
     return (

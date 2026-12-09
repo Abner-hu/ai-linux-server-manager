@@ -45,6 +45,7 @@ TARGETS = {
             "cryptography",
             "PySide6",
             "shiboken6",
+            "qrcode",
         ],
         "include_modules": [],
         "nofollow": ["pytest", "nuitka", "mcp", "paramiko", "pygments", "IPython", "tkinter", "PyQt6"],

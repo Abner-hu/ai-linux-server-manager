@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from linux_mcp_manager.credential_ops import public_summary, save_credential
+from linux_mcp_manager.credential_ops import public_summary, save_credential, table_rows
 from linux_mcp_manager.vault import Vault, VaultError
 
 
@@ -48,6 +48,20 @@ def test_gui_update_keeps_password_when_blank(isolated_vault):
     stored = vault.get_record("a")
     assert stored["host"] == "h2"
     assert stored["password"] == SECRET
+
+
+def test_table_rows_are_metadata_only(isolated_vault):
+    vault = Vault()
+    save_credential(name="lan65", host="192.168.65.100", username="debian", password=SECRET, vault=vault)
+    rows = table_rows(vault)
+    dumped = json.dumps(rows)
+    assert SECRET not in dumped
+    assert rows[0]["name"] == "lan65"
+    assert rows[0]["host"] == "192.168.65.100"
+    assert rows[0]["has_password"] is True
+    assert rows[0]["has_private_key"] is False
+    assert "password" not in rows[0]
+    assert "private_key" not in rows[0]
 
 
 def test_gui_add_requires_secret(isolated_vault):

@@ -19,6 +19,10 @@ SECRET_FIELD_NAMES = frozenset(
         "otp",
         "otp_code",
         "otp_secret",
+        "totp",
+        "totp_secret",
+        "provisioning_uri",
+        "otpauth",
     }
 )
 

@@ -4,7 +4,7 @@ Stdio **MCP server** for Linux hosts you already administer. AI clients such as 
 
 ## What you get
 
-- Named credentials: **add / list / update / delete**
+- Named credentials: **add / list / update / delete** (Qt6 table; Add Password / Add Key)
 - SSH: connect/test, run a command, processes, services, disk, memory
 - Optional remote file read with blocks for shadow files and private keys
 - Encrypted vault at rest; tool results never include secret values
@@ -40,6 +40,7 @@ Secrets are **not** stored in this repo, in `mcp.json`, or in Codex `config.toml
 | Host keys | `%APPDATA%\linux-mcp-manager\known_hosts` |
 | Master key (default) | Windows Credential Manager (`linux-mcp-manager` / `vault-key`) |
 | Master key fallback | DPAPI-protected `%APPDATA%\linux-mcp-manager\master.key.dpapi` |
+| TOTP secret | Windows Credential Manager (`linux-mcp-manager` / `totp-secret`), else `%APPDATA%\linux-mcp-manager\totp.secret` |
 
 Optional: set **`LINUX_MCP_VAULT_PASSPHRASE`** in your **Windows user environment** if you want a passphrase you control. Do **not** put it in Cursor or Codex MCP config.
 
@@ -66,9 +67,9 @@ After Nuitka:
 C:\Projects\ai-linux-server-manager\dist\linux-mcp-credentials.exe
 ```
 
-Fill name, host, port, username, and a password and/or key path, then Save. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`). Password fields are masked. Saved names appear in the list; selecting one loads metadata only (secrets are not shown).
+**First launch:** the window shows a QR code. Scan it with **Google Authenticator**, then type the 6-digit TOTP to finish enrollment. **Later launches:** type the current TOTP to unlock.
 
-The window also shows a **6-digit verification code** that refreshes every **3 minutes**. MCP SSH tools need this code (`verification_code`). If a tool returns `needs_verification_code`, read the code on this window and retry. Root/`sudo` uses the same code; after a successful sudo with the code, sudo skips the code for **5 minutes**. SSH login still needs the current code. The code is never written to `ops.log`.
+After unlock you see a **table of stored credentials** (name, host, port, username, auth type, and whether a password/key/passphrase is stored). Secret values are never shown in the table. Buttons above the table: **Add Password** and **Add Key**. Password and key fields are masked. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`).
 
 CLI (hidden prompt in your own PowerShell) still works:
 
@@ -94,9 +95,9 @@ Cursor can also call the MCP tool `credentials_add` after this server is enabled
 
 1. `credentials_add` with `name`, `host`, `username`, and either `password` or `private_key` / `private_key_path` (the path is read once; the key is stored in the vault).
 2. `credentials_list` — metadata only, no secrets.
-3. Keep the credential window open so you can read the 6-digit verification code.
-4. `ssh_test` with `credential_name` and `verification_code`.
-5. `linux_disk`, `linux_memory`, `linux_processes`, `linux_services`, `ssh_run`, or `linux_read_file` — same `verification_code`. Root/`sudo` returns `needs_verification_code` unless sudo was verified in the last 5 minutes.
+3. Enroll TOTP in the credential window (Google Authenticator) if you have not already.
+4. `ssh_test` with `credential_name` and `totp` (current Google Authenticator code). If the tool returns `needs_totp`, ask the user for the code and retry.
+5. `linux_disk`, `linux_memory`, `linux_processes`, `linux_services`, `ssh_run`, or `linux_read_file` — same `totp`.
 
 `credentials_update` / `credentials_delete` change the vault. List and status responses never include passwords, key material, or passphrases.
 
@@ -179,7 +180,7 @@ Two onefile binaries (built separately):
 | Exe | Role |
 | --- | --- |
 | `dist\linux-mcp-manager.exe` | Stdio MCP server for Cursor/Codex (console) |
-| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). Type name/host/user/password or key path. Same vault. |
+| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). TOTP enroll/unlock, then Add Password / Add Key. Same vault. |
 
 Build only one:
 
@@ -205,31 +206,30 @@ python scripts\build_nuitka.py --mode standalone
 | `credentials_list` | Metadata only |
 | `credentials_update` | Change host/user/secret fields; secrets not returned |
 | `credentials_delete` | Remove a named credential |
-| `ssh_test` | Connect; requires `verification_code` from the credential window |
-| `ssh_run` | Run a command; requires `verification_code`. Root/sudo prompts for the code unless sudo was verified in the last 5 minutes |
-| `linux_processes` | `ps aux` (requires `verification_code`) |
-| `linux_services` | `systemctl` or `service --status-all` (requires `verification_code`) |
-| `linux_disk` | `df -hT` (requires `verification_code`) |
-| `linux_memory` | `free -h` / `/proc/meminfo` (requires `verification_code`) |
-| `linux_read_file` | Small absolute paths; blocks private keys and shadow files (requires `verification_code`) |
+| `ssh_test` | Connect; requires `totp` from Google Authenticator |
+| `ssh_run` | Run a command; requires `totp` |
+| `linux_processes` | `ps aux` (requires `totp`) |
+| `linux_services` | `systemctl` or `service --status-all` (requires `totp`) |
+| `linux_disk` | `df -hT` (requires `totp`) |
+| `linux_memory` | `free -h` / `/proc/meminfo` (requires `totp`) |
+| `linux_read_file` | Small absolute paths; blocks private keys and shadow files (requires `totp`) |
 
-## Verification code (OTP)
+## TOTP (Google Authenticator)
 
-The Qt6 credential window shows a **6-digit code** that refreshes every **3 minutes** (countdown on screen). The MCP server and the window share the same secret (Windows Credential Manager `otp-secret`, or `LINUX_MCP_OTP_SECRET` in the user environment — never in MCP client config).
+There is **no** on-screen rotating code. Enrollment and later unlock use **Google Authenticator** (RFC 6238, SHA-1, 30-second, 6-digit).
 
 | Rule | Behavior |
 | --- | --- |
-| SSH with a stored credential | The AI must pass the **current** code as `verification_code`. Missing code → tool result `{ok: false, needs_verification_code: true, reason: "ssh_login", prompt: ...}`. Wrong/expired code → tool error. |
-| Root or `sudo` | Same prompt with `reason: "sudo"` so the user can read the window and the AI can retry. |
-| After a successful sudo with the code | Further **sudo** calls skip the code for **5 minutes**. SSH login still needs the current code. |
-| Logs | The code is never written to `ops.log` or tool results. |
-
-Previous 3-minute window is accepted so a code that just rotated still works once.
+| First GUI launch | Show a QR (`otpauth://totp/...`). Scan it, then type one TOTP to confirm. The secret is stored in Windows Credential Manager (`totp-secret`) or `%APPDATA%\linux-mcp-manager\totp.secret`. |
+| Later GUI launches | Type the current TOTP to unlock the credential table. |
+| MCP tools that use a stored credential | The AI must pass the current code as `totp`. Missing code or not enrolled → `{ok: false, needs_totp: true, reason: "missing" or "not_enrolled", prompt: ...}`. Wrong/expired code → tool error. |
+| Adjacent window | The previous and next 30-second step are accepted. |
+| Logs | TOTP codes, the TOTP secret, and the otpauth URI are never written to `ops.log` or tool results. Never put `LINUX_MCP_TOTP_SECRET` in MCP client config. |
 
 ## Safety notes
 
 - Use this only against hosts you are authorized to manage.
 - `linux_read_file` refuses `/etc/shadow`, sudoers, and private key material.
 - Stored secret strings are redacted if they appear in command output.
-- Logs go to **stderr** so they cannot corrupt the stdio MCP stream. The durable ops log is `%APPDATA%\linux-mcp-manager\ops.log` (no passwords, keys, or verification codes).
+- Logs go to **stderr** so they cannot corrupt the stdio MCP stream. The durable ops log is `%APPDATA%\linux-mcp-manager\ops.log` (no passwords, keys, or TOTP codes).
 - Do not commit `%APPDATA%\linux-mcp-manager\` or any `.vault` / key files.

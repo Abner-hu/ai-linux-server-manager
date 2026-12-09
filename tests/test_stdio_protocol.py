@@ -19,7 +19,6 @@ async def test_stdio_initialize_and_credentials_hide_secrets(isolated_vault, mon
         env={
             "LINUX_MCP_DATA_DIR": str(isolated_vault),
             "LINUX_MCP_KEY_STORE": "memory",
-            "LINUX_MCP_OTP_SECRET": "ab" * 16,
             "PYTHONUTF8": "1",
         },
     )

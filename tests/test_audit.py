@@ -18,12 +18,15 @@ def test_vault_add_logs_metadata_not_secret(isolated_vault):
     assert "192.168.65.100" in text
 
 
-def test_record_event_redacts_verification_code(isolated_vault):
-    record_event("otp", "accepted", verification_code="123456", credential_name="titan")
+def test_record_event_redacts_totp(isolated_vault):
+    record_event("totp", "accepted", totp="123456", totp_secret="GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
     text = ops_log_path().read_text(encoding="utf-8")
     assert "123456" not in text
-    assert "has_verification_code" in text
-    assert '"verification_code"' not in text
+    assert "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" not in text
+    assert "has_totp" in text
+    assert "has_totp_secret" in text
+    assert '"totp":' not in text
+    assert '"totp_secret"' not in text
 
 
 def test_record_event_redacts_password_fields(isolated_vault):

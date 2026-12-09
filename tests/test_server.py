@@ -53,42 +53,49 @@ def _structured(result) -> dict:
 
 
 @pytest.mark.anyio
-async def test_vault_status_includes_otp_metadata():
+async def test_vault_status_includes_totp_metadata():
     server = create_server()
     payload = _structured(await server.call_tool("vault_status", {}))
-    assert payload["otp_period_seconds"] == 180
-    assert payload["otp_digits"] == 6
+    assert payload["totp_period_seconds"] == 30
+    assert payload["totp_digits"] == 6
+    assert payload["totp_enrolled"] is False
 
 
 @pytest.mark.anyio
-async def test_ssh_test_prompts_for_verification_code(isolated_vault):
+async def test_ssh_test_prompts_when_totp_not_enrolled(isolated_vault):
     Vault().add(name="lab", host="127.0.0.1", username="lab", password="lab-password-value")
     server = create_server()
     payload = _structured(await server.call_tool("ssh_test", {"credential_name": "lab"}))
     assert payload["ok"] is False
-    assert payload["needs_verification_code"] is True
-    assert payload["reason"] == "ssh_login"
+    assert payload["needs_totp"] is True
+    assert payload["reason"] == "not_enrolled"
     dumped = json.dumps(payload)
     assert "lab-password-value" not in dumped
 
 
 @pytest.mark.anyio
-async def test_ssh_run_sudo_prompts_for_code(isolated_vault):
+async def test_ssh_test_prompts_for_missing_totp(isolated_vault, monkeypatch):
+    from linux_mcp_manager.totp import reset_totp_cache
+
+    monkeypatch.setenv("LINUX_MCP_TOTP_SECRET", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    reset_totp_cache()
     Vault().add(name="lab", host="127.0.0.1", username="lab", password="lab-password-value")
     server = create_server()
-    payload = _structured(
-        await server.call_tool("ssh_run", {"credential_name": "lab", "command": "sudo whoami"})
-    )
-    assert payload["needs_verification_code"] is True
-    assert payload["reason"] == "sudo"
+    payload = _structured(await server.call_tool("ssh_test", {"credential_name": "lab"}))
+    assert payload["needs_totp"] is True
+    assert payload["reason"] == "missing"
 
 
 @pytest.mark.anyio
-async def test_ssh_test_rejects_bad_code(isolated_vault):
+async def test_ssh_test_rejects_bad_totp(isolated_vault, monkeypatch):
+    from linux_mcp_manager.totp import reset_totp_cache
+
+    monkeypatch.setenv("LINUX_MCP_TOTP_SECRET", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    reset_totp_cache()
     Vault().add(name="lab", host="127.0.0.1", username="lab", password="lab-password-value")
     server = create_server()
     with pytest.raises(ToolError, match="invalid or expired"):
         await server.call_tool(
             "ssh_test",
-            {"credential_name": "lab", "verification_code": "000000"},
+            {"credential_name": "lab", "totp": "000000"},
         )

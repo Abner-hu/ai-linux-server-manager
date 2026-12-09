@@ -40,3 +40,7 @@ def known_hosts_path() -> Path:
 
 def ops_log_path() -> Path:
     return data_dir() / "ops.log"
+
+
+def totp_secret_path() -> Path:
+    return data_dir() / "totp.secret"

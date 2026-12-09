@@ -11,7 +11,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
 from linux_mcp_manager import __version__
-from linux_mcp_manager.otp import InvalidVerificationCode, PERIOD_SECONDS, gate_ssh
 from linux_mcp_manager.ssh_ops import (
     SshError,
     disk_usage,
@@ -22,6 +21,7 @@ from linux_mcp_manager.ssh_ops import (
     run_command,
     test_connection,
 )
+from linux_mcp_manager.totp import CODE_DIGITS, InvalidTotp, PERIOD_SECONDS, gate_totp, is_enrolled
 from linux_mcp_manager.vault import Vault, VaultError
 
 log = logging.getLogger("linux_mcp_manager")
@@ -32,12 +32,12 @@ local encrypted vault. Never put passwords, private keys, or passphrases in MCP 
 config, chat responses, or logs.
 
 Use credentials_add to store a secret once, then pass credential_name to SSH tools.
-SSH login tools require verification_code: the current 6-digit code from the Qt
-credential window (refreshes every 3 minutes). If a tool returns needs_verification_code,
-ask the user for the code on screen and retry. Root/sudo also needs that code unless a
-successful sudo with the code happened in the last five minutes.
+Tools that use a stored credential require totp: the current 6-digit Google Authenticator
+code. If a tool returns needs_totp, ask the user for the code from their authenticator
+app and retry. If reason is not_enrolled, the user must open the Qt credential window
+and scan the QR code first.
 credentials_list and vault_status return metadata only — they never include secret values.
-Do not echo passwords, keys, passphrases, or verification codes.
+Do not echo passwords, keys, passphrases, or TOTP codes.
 """.strip()
 
 
@@ -50,7 +50,7 @@ def _ok(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _raise(exc: BaseException) -> None:
-    if isinstance(exc, InvalidVerificationCode):
+    if isinstance(exc, InvalidTotp):
         raise ToolError(str(exc)) from None
     if isinstance(exc, (VaultError, SshError, ToolError)):
         raise ToolError(str(exc)) from None
@@ -60,19 +60,12 @@ def _raise(exc: BaseException) -> None:
 
 def _gated_record(
     credential_name: str,
-    verification_code: str | None,
-    command: str | None = None,
+    totp: str | None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    record = get_vault().get_record(credential_name)
-    prompt = gate_ssh(
-        verification_code=verification_code,
-        credential_name=credential_name,
-        username=str(record.get("username") or ""),
-        command=command,
-    )
+    prompt = gate_totp(totp, credential_name=credential_name)
     if prompt:
         return None, prompt
-    return record, None
+    return get_vault().get_record(credential_name), None
 
 
 def create_server() -> MCPServer:
@@ -85,14 +78,15 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="vault_status",
-        description="Show vault location, key backend, and credential names. Never returns secret values.",
+        description="Show vault location, key backend, credential names, and TOTP enrollment. Never returns secret values.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
     )
     def vault_status() -> dict[str, Any]:
         try:
             status = get_vault().status()
-            status["otp_period_seconds"] = PERIOD_SECONDS
-            status["otp_digits"] = 6
+            status["totp_enrolled"] = is_enrolled()
+            status["totp_period_seconds"] = PERIOD_SECONDS
+            status["totp_digits"] = CODE_DIGITS
             return _ok(status)
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
@@ -198,12 +192,12 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="ssh_test",
-        description="Connect with a stored credential. Requires verification_code from the credential window. No secrets.",
+        description="Connect with a stored credential. Requires totp (Google Authenticator). No secrets.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def ssh_test(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
+    def ssh_test(credential_name: str, totp: str | None = None) -> dict[str, Any]:
         try:
-            record, prompt = _gated_record(credential_name, verification_code)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
@@ -214,18 +208,18 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="ssh_run",
-        description="Run a command on the Linux host. Requires verification_code. Root/sudo returns a prompt for the current code unless sudo was verified in the last 5 minutes.",
+        description="Run a command on the Linux host. Requires totp (Google Authenticator).",
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True),
     )
     def ssh_run(
         credential_name: str,
         command: str,
         timeout_seconds: int = 20,
-        verification_code: str | None = None,
+        totp: str | None = None,
     ) -> dict[str, Any]:
         try:
             timeout = max(1, min(int(timeout_seconds), 120))
-            record, prompt = _gated_record(credential_name, verification_code, command=command)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
@@ -236,12 +230,12 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="linux_processes",
-        description="List top processes on the host (ps aux). Uses stored credential_name.",
+        description="List top processes on the host (ps aux). Requires totp.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_processes(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
+    def linux_processes(credential_name: str, totp: str | None = None) -> dict[str, Any]:
         try:
-            record, prompt = _gated_record(credential_name, verification_code)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
@@ -252,12 +246,12 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="linux_services",
-        description="List running services (systemctl, with service --status-all fallback).",
+        description="List running services (systemctl, with service --status-all fallback). Requires totp.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_services(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
+    def linux_services(credential_name: str, totp: str | None = None) -> dict[str, Any]:
         try:
-            record, prompt = _gated_record(credential_name, verification_code)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
@@ -268,12 +262,12 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="linux_disk",
-        description="Show disk usage (df -hT) on the host identified by credential_name.",
+        description="Show disk usage (df -hT). Requires totp.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_disk(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
+    def linux_disk(credential_name: str, totp: str | None = None) -> dict[str, Any]:
         try:
-            record, prompt = _gated_record(credential_name, verification_code)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
@@ -284,12 +278,12 @@ def create_server() -> MCPServer:
 
     @mcp.tool(
         name="linux_memory",
-        description="Show memory usage (free -h and /proc/meminfo) on the host identified by credential_name.",
+        description="Show memory usage (free -h and /proc/meminfo). Requires totp.",
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
-    def linux_memory(credential_name: str, verification_code: str | None = None) -> dict[str, Any]:
+    def linux_memory(credential_name: str, totp: str | None = None) -> dict[str, Any]:
         try:
-            record, prompt = _gated_record(credential_name, verification_code)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
@@ -302,17 +296,17 @@ def create_server() -> MCPServer:
         name="linux_read_file",
         description=(
             "Read a small absolute path on the remote host. Refuses shadow files, private keys, "
-            "and .ssh private material. Does not dump vault secrets."
+            "and .ssh private material. Requires totp. Does not dump vault secrets."
         ),
         annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
     )
     def linux_read_file(
         credential_name: str,
         path: str,
-        verification_code: str | None = None,
+        totp: str | None = None,
     ) -> dict[str, Any]:
         try:
-            record, prompt = _gated_record(credential_name, verification_code)
+            record, prompt = _gated_record(credential_name, totp)
             if prompt:
                 return prompt
             assert record is not None
