@@ -125,7 +125,7 @@ Nuitka exe (after the build below):
   "mcpServers": {
     "linux-mcp-manager": {
       "command": "C:\\Projects\\ai-linux-server-manager\\dist\\linux-mcp-manager.exe",
-      "args": []
+      "args": [],
     }
   }
 }
