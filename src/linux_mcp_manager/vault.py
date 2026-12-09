@@ -11,6 +11,7 @@ from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from linux_mcp_manager.audit import record_event
 from linux_mcp_manager.key_store import KeyStore, default_key_store
 from linux_mcp_manager.paths import vault_meta_path, vault_path
 from linux_mcp_manager.redact import public_credential
@@ -48,6 +49,8 @@ class Vault:
         return {
             "vault_path": str(self._path),
             "key_backend": self.backend_name,
+            "encrypted_at_rest": True,
+            "cipher": "fernet",
             "credential_count": len(records),
             "names": sorted(records),
             "exists": self._path.exists(),
@@ -94,8 +97,10 @@ class Vault:
         )
         records[name] = record
         self._save(records)
+        public = public_credential(record)
         log.info("Added credential %s for %s@%s:%s", name, username, host, port)
-        return public_credential(record)
+        record_event("vault", "add", **public)
+        return public
 
     def update(
         self,
@@ -140,8 +145,10 @@ class Vault:
         record["updated_at"] = _utc_now()
         records[name] = record
         self._save(records)
+        public = public_credential(record)
         log.info("Updated credential %s", name)
-        return public_credential(record)
+        record_event("vault", "update", **public)
+        return public
 
     def delete(self, name: str) -> dict[str, Any]:
         name = _validate_name(name)
@@ -151,6 +158,7 @@ class Vault:
         del records[name]
         self._save(records)
         log.info("Deleted credential %s", name)
+        record_event("vault", "delete", name=name)
         return {"deleted": name}
 
     def _require(self, name: str, records: dict[str, Any] | None = None) -> dict[str, Any]:

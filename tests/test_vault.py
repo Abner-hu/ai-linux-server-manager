@@ -27,6 +27,7 @@ def test_add_list_update_delete_never_exposes_secret(isolated_vault):
 
     status = vault.status()
     assert status["credential_count"] == 1
+    assert status["encrypted_at_rest"] is True
     assert "prod-web" in status["names"]
     assert SECRET not in json.dumps(status)
     assert "key" not in json.dumps(status).lower() or status["key_backend"] == "memory"
