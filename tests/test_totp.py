@@ -13,6 +13,7 @@ from linux_mcp_manager.totp import (
     gate_totp,
     is_enrolled,
     provisioning_uri,
+    qr_matrix,
     verify_totp,
 )
 
@@ -43,6 +44,19 @@ def test_provisioning_uri_is_google_authenticator():
     assert "period=30" in uri
     assert "digits=6" in uri
     assert "algorithm=SHA1" in uri
+
+
+def test_enroll_qr_matrix_is_scannable_square(isolated_vault):
+    pending = begin_enroll()
+    matrix = qr_matrix(pending["uri"])
+    assert pending["uri"].startswith("otpauth://totp/")
+    assert len(matrix) >= 21
+    assert all(len(row) == len(matrix) for row in matrix)
+    assert any(cell for row in matrix for cell in row)
+    if ops_log_path().exists():
+        text = ops_log_path().read_text(encoding="utf-8")
+        assert pending["uri"] not in text
+        assert pending["secret"] not in text
 
 
 def test_enroll_requires_valid_code_then_persists(isolated_vault):

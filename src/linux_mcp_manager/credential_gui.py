@@ -52,8 +52,10 @@ TABLE_HEADERS = (
 )
 
 
-def _matrix_to_pixmap(matrix: list[list[bool]], scale: int = 6) -> QPixmap:
-    size = len(matrix) * scale
+def _matrix_to_pixmap(matrix: list[list[bool]], min_pixels: int = 280) -> QPixmap:
+    modules = len(matrix)
+    scale = max(6, (min_pixels + modules - 1) // modules)
+    size = modules * scale
     image = QImage(size, size, QImage.Format.Format_RGB32)
     image.fill(QColor("white"))
     black = QColor("black")
@@ -70,41 +72,39 @@ def _matrix_to_pixmap(matrix: list[list[bool]], scale: int = 6) -> QPixmap:
 class EnrollDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Enroll Google Authenticator")
+        self.setWindowTitle("Add TOTP — scan QR code")
         self.setModal(True)
+        self.setMinimumWidth(420)
         pending = begin_enroll()
         self._secret = pending["secret"]
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            QLabel("First launch: scan this QR code with Google Authenticator, then enter the code it shows.")
+        caption = QLabel(
+            "使用 Google Authenticator 扫描此二维码添加 TOTP。\n"
+            "Scan this QR code with Google Authenticator to add TOTP, then enter the 6-digit code."
         )
-        matrix = qr_matrix(pending["uri"])
-        if matrix:
-            qr_label = QLabel()
-            qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            qr_label.setPixmap(_matrix_to_pixmap(matrix))
-            layout.addWidget(qr_label)
-        else:
-            layout.addWidget(QLabel("QR library is not installed. Enter this key in Google Authenticator:"))
-        secret_edit = QLineEdit(self._secret)
-        secret_edit.setReadOnly(True)
-        secret_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        show = QPushButton("Show key")
+        caption.setWordWrap(True)
+        caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(caption)
+        qr_label = QLabel()
+        qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qr_label.setMinimumSize(280, 280)
+        try:
+            qr_label.setPixmap(_matrix_to_pixmap(qr_matrix(pending["uri"])))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("TOTP QR generation failed")
+            qr_label.setText(str(exc))
+        layout.addWidget(qr_label)
+
+        self._secret_edit = QLineEdit(self._secret)
+        self._secret_edit.setReadOnly(True)
+        self._secret_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._secret_edit.setVisible(False)
+        show = QPushButton("Can't scan? Show setup key")
         show.setCheckable(True)
+        show.toggled.connect(self._toggle_setup_key)
+        layout.addWidget(show)
+        layout.addWidget(self._secret_edit)
 
-        def _toggle(checked: bool) -> None:
-            secret_edit.setEchoMode(
-                QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
-            )
-
-        show.toggled.connect(_toggle)
-        secret_row = QHBoxLayout()
-        secret_row.addWidget(secret_edit, 1)
-        secret_row.addWidget(show)
-        layout.addLayout(secret_row)
-        hint = QLabel("The key is shown only for this enrollment and is never written to logs.")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
         self.code_edit = QLineEdit()
         self.code_edit.setMaxLength(6)
         self.code_edit.setPlaceholderText("6-digit code")
@@ -117,6 +117,12 @@ class EnrollDialog(QDialog):
         buttons.accepted.connect(self._confirm)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _toggle_setup_key(self, checked: bool) -> None:
+        self._secret_edit.setVisible(checked)
+        self._secret_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
+        )
 
     def _confirm(self) -> None:
         try:

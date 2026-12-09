@@ -112,16 +112,25 @@ def provisioning_uri(secret: str) -> str:
     )
 
 
-def qr_matrix(data: str) -> list[list[bool]] | None:
-    """QR bitmap for the enroll window. None if the optional qrcode package is missing."""
+def qr_matrix(data: str) -> list[list[bool]]:
+    """QR bitmap for Google Authenticator to scan (otpauth URI). Never logs the payload."""
     try:
         import qrcode
-    except ImportError:
-        return None
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=2)
+    except ImportError as exc:
+        raise TotpError(
+            "The qrcode package is required to show a TOTP QR code. Install with: pip install qrcode"
+        ) from exc
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=1,
+        border=4,
+    )
     qr.add_data(data)
     qr.make(fit=True)
-    return [[bool(cell) for cell in row] for row in qr.get_matrix()]
+    matrix = [[bool(cell) for cell in row] for row in qr.get_matrix()]
+    if not matrix or len(matrix) < 21 or len(matrix) != len(matrix[0]):
+        raise TotpError("Could not generate a TOTP QR code.")
+    return matrix
 
 
 def gate_totp(totp: str | None, *, credential_name: str | None = None) -> dict[str, Any] | None:

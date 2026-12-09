@@ -67,7 +67,7 @@ After Nuitka:
 C:\Projects\ai-linux-server-manager\dist\linux-mcp-credentials.exe
 ```
 
-**First launch:** the window shows a QR code. Scan it with **Google Authenticator**, then type the 6-digit TOTP to finish enrollment. **Later launches:** type the current TOTP to unlock.
+**First launch (add TOTP):** the window shows a **QR code**. Open **Google Authenticator → Scan a QR code** and scan it, then type the 6-digit code to finish enrollment. **Later launches:** type the current TOTP to unlock. There is no on-screen rotating code.
 
 After unlock you see a **table of stored credentials** (name, host, port, username, auth type, and whether a password/key/passphrase is stored). Secret values are never shown in the table. Buttons above the table: **Add Password** and **Add Key**. Password and key fields are masked. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`).
 
@@ -220,7 +220,7 @@ There is **no** on-screen rotating code. Enrollment and later unlock use **Googl
 
 | Rule | Behavior |
 | --- | --- |
-| First GUI launch | Show a QR (`otpauth://totp/...`). Scan it, then type one TOTP to confirm. The secret is stored in Windows Credential Manager (`totp-secret`) or `%APPDATA%\linux-mcp-manager\totp.secret`. |
+| Add TOTP (first GUI launch) | Show a large QR (`otpauth://totp/...`). Scan it in Google Authenticator, then type one TOTP to confirm. The secret is stored in Windows Credential Manager (`totp-secret`) or `%APPDATA%\linux-mcp-manager\totp.secret`. |
 | Later GUI launches | Type the current TOTP to unlock the credential table. |
 | MCP tools that use a stored credential | The AI must pass the current code as `totp`. Missing code or not enrolled → `{ok: false, needs_totp: true, reason: "missing" or "not_enrolled", prompt: ...}`. Wrong/expired code → tool error. |
 | Adjacent window | The previous and next 30-second step are accepted. |
