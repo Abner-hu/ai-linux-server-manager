@@ -83,6 +83,23 @@ def test_key_import_from_path(isolated_vault, tmp_path):
     assert b"key-passphrase-secret" not in blob
 
 
+def test_url_and_notes_are_public_not_secret(isolated_vault):
+    vault = Vault()
+    public = vault.add(
+        name="site",
+        username="debian",
+        url="https://example.com",
+        notes="web login",
+        password=SECRET,
+    )
+    dumped = json.dumps(public)
+    assert SECRET not in dumped
+    assert public["url"] == "https://example.com"
+    assert public["notes"] == "web login"
+    assert public["host"] == "example.com"
+    assert public["has_password"] is True
+
+
 def test_public_credential_omits_secret_fields():
     record = {
         "name": "x",

@@ -44,3 +44,7 @@ def ops_log_path() -> Path:
 
 def totp_secret_path() -> Path:
     return data_dir() / "totp.secret"
+
+
+def plugins_state_path() -> Path:
+    return data_dir() / "plugins.json"

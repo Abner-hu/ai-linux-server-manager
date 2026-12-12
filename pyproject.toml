@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.6", "qrcode>=7.4"]
 build = ["nuitka>=2.5", "ordered-set>=4.1", "zstandard>=0.23", "PySide6-Essentials>=6.6", "qrcode>=7.4"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "PySide6-Essentials>=6.6"]
 
 [project.scripts]
 linux-mcp-manager = "linux_mcp_manager.__main__:main"

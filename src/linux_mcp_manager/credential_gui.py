@@ -1,4 +1,4 @@
-"""Qt6 credential window (PySide6). TOTP unlock; table is metadata only."""
+"""Qt6 credential window (PySide6). Tabs for password, key, and plugins. Secrets are masked."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -22,12 +23,21 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from linux_mcp_manager.audit import record_event
-from linux_mcp_manager.credential_ops import public_summary, save_credential, table_rows
+from linux_mcp_manager.credential_ops import (
+    KEY_TABLE_HEADERS,
+    PASSWORD_TABLE_HEADERS,
+    key_table_rows,
+    password_table_rows,
+    public_summary,
+    save_credential,
+)
+from linux_mcp_manager.plugins.registry import list_plugin_states, set_plugin_enabled
 from linux_mcp_manager.totp import (
     InvalidTotp,
     begin_enroll,
@@ -40,16 +50,7 @@ from linux_mcp_manager.vault import Vault, VaultError
 
 log = logging.getLogger("linux_mcp_manager.credential_gui")
 
-TABLE_HEADERS = (
-    "Name",
-    "Host",
-    "Port",
-    "Username",
-    "Auth",
-    "Password",
-    "Key",
-    "Passphrase",
-)
+NAME_ROLE = Qt.ItemDataRole.UserRole
 
 
 def _matrix_to_pixmap(matrix: list[list[bool]], min_pixels: int = 280) -> QPixmap:
@@ -67,6 +68,23 @@ def _matrix_to_pixmap(matrix: list[list[bool]], min_pixels: int = 280) -> QPixma
                 for dx in range(scale):
                     image.setPixelColor(x * scale + dx, y * scale + dy, black)
     return QPixmap.fromImage(image)
+
+
+def _fill_masked_table(table: QTableWidget, rows: list[dict]) -> None:
+    table.setRowCount(len(rows))
+    for index, row in enumerate(rows):
+        values = (
+            str(row.get("username") or ""),
+            str(row.get("secret_mask") or ""),
+            str(row.get("url") or ""),
+            str(row.get("notes") or ""),
+        )
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(value)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            if column == 0:
+                item.setData(NAME_ROLE, row.get("name") or "")
+            table.setItem(index, column, item)
 
 
 class EnrollDialog(QDialog):
@@ -167,20 +185,21 @@ class AddPasswordDialog(QDialog):
     def __init__(self, vault: Vault, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.vault = vault
-        self.setWindowTitle("Add Password")
+        self.setWindowTitle("添加密码")
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.name_edit = QLineEdit()
-        self.host_edit = QLineEdit()
-        self.port_edit = QLineEdit("22")
         self.username_edit = QLineEdit()
         self.password_edit = QLineEdit()
         self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("Name", self.name_edit)
-        form.addRow("Host", self.host_edit)
-        form.addRow("Port", self.port_edit)
-        form.addRow("Username", self.username_edit)
-        form.addRow("Password", self.password_edit)
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("ssh://192.168.65.100:22 或 https://example.com")
+        self.notes_edit = QLineEdit()
+        form.addRow("名称", self.name_edit)
+        form.addRow("用户名", self.username_edit)
+        form.addRow("密码", self.password_edit)
+        form.addRow("网址", self.url_edit)
+        form.addRow("备注", self.notes_edit)
         layout.addLayout(form)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
@@ -191,25 +210,21 @@ class AddPasswordDialog(QDialog):
 
     def _save(self) -> None:
         try:
-            port = int((self.port_edit.text() or "22").strip())
             public = save_credential(
                 name=self.name_edit.text(),
-                host=self.host_edit.text(),
                 username=self.username_edit.text(),
-                port=port,
+                url=self.url_edit.text() or None,
+                notes=self.notes_edit.text(),
                 password=self.password_edit.text() or None,
                 vault=self.vault,
             )
-        except ValueError:
-            QMessageBox.critical(self, "Credentials", "Port must be an integer.")
-            return
         except VaultError as exc:
             record_event("gui", "save", ok=False, error=str(exc), name=self.name_edit.text().strip())
-            QMessageBox.critical(self, "Credentials", str(exc))
+            QMessageBox.critical(self, "凭据", str(exc))
             return
         self.password_edit.clear()
-        record_event("gui", "save", ok=True, **public)
-        QMessageBox.information(self, "Credentials", public_summary(public))
+        record_event("gui", "save", ok=True, **{k: v for k, v in public.items() if k != "notes"})
+        QMessageBox.information(self, "凭据", public_summary(public))
         self.accept()
 
 
@@ -217,29 +232,30 @@ class AddKeyDialog(QDialog):
     def __init__(self, vault: Vault, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.vault = vault
-        self.setWindowTitle("Add Key")
+        self.setWindowTitle("添加密钥")
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.name_edit = QLineEdit()
-        self.host_edit = QLineEdit()
-        self.port_edit = QLineEdit("22")
         self.username_edit = QLineEdit()
         self.key_path_edit = QLineEdit()
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("ssh://192.168.65.100:22")
+        self.notes_edit = QLineEdit()
         self.passphrase_edit = QLineEdit()
         self.passphrase_edit.setEchoMode(QLineEdit.EchoMode.Password)
         key_row = QWidget()
         key_row_layout = QHBoxLayout(key_row)
         key_row_layout.setContentsMargins(0, 0, 0, 0)
         key_row_layout.addWidget(self.key_path_edit, 1)
-        browse = QPushButton("Browse…")
+        browse = QPushButton("浏览…")
         browse.clicked.connect(self._browse)
         key_row_layout.addWidget(browse)
-        form.addRow("Name", self.name_edit)
-        form.addRow("Host", self.host_edit)
-        form.addRow("Port", self.port_edit)
-        form.addRow("Username", self.username_edit)
-        form.addRow("Key path", key_row)
-        form.addRow("Key passphrase", self.passphrase_edit)
+        form.addRow("名称", self.name_edit)
+        form.addRow("用户名", self.username_edit)
+        form.addRow("密钥", key_row)
+        form.addRow("网址", self.url_edit)
+        form.addRow("备注", self.notes_edit)
+        form.addRow("密钥口令", self.passphrase_edit)
         layout.addLayout(form)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
@@ -249,109 +265,169 @@ class AddKeyDialog(QDialog):
         layout.addWidget(buttons)
 
     def _browse(self) -> None:
-        path, _filter = QFileDialog.getOpenFileName(self, "Select private key file")
+        path, _filter = QFileDialog.getOpenFileName(self, "选择私钥文件")
         if path:
             self.key_path_edit.setText(path)
 
     def _save(self) -> None:
         try:
-            port = int((self.port_edit.text() or "22").strip())
             public = save_credential(
                 name=self.name_edit.text(),
-                host=self.host_edit.text(),
                 username=self.username_edit.text(),
-                port=port,
+                url=self.url_edit.text() or None,
+                notes=self.notes_edit.text(),
                 key_path=self.key_path_edit.text() or None,
                 passphrase=self.passphrase_edit.text() or None,
                 vault=self.vault,
             )
-        except ValueError:
-            QMessageBox.critical(self, "Credentials", "Port must be an integer.")
-            return
         except VaultError as exc:
             record_event("gui", "save", ok=False, error=str(exc), name=self.name_edit.text().strip())
-            QMessageBox.critical(self, "Credentials", str(exc))
+            QMessageBox.critical(self, "凭据", str(exc))
             return
         self.passphrase_edit.clear()
-        record_event("gui", "save", ok=True, **public)
-        QMessageBox.information(self, "Credentials", public_summary(public))
+        record_event("gui", "save", ok=True, **{k: v for k, v in public.items() if k != "notes"})
+        QMessageBox.information(self, "凭据", public_summary(public))
         self.accept()
+
+
+def _make_table(headers: tuple[str, ...]) -> QTableWidget:
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(list(headers))
+    table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+    table.verticalHeader().setVisible(False)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+    return table
 
 
 class CredentialWindow(QMainWindow):
     def __init__(self, vault: Vault | None = None) -> None:
         super().__init__()
         self.vault = vault or Vault()
-        self.setWindowTitle("Linux MCP Manager — Credentials")
-        self.resize(860, 480)
+        self.setWindowTitle("Linux MCP Manager — 凭据")
+        self.resize(900, 520)
         self._build()
-        self._refresh_table()
+        self.refresh()
 
     def _build(self) -> None:
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-
-        buttons = QHBoxLayout()
-        add_password = QPushButton("Add Password")
-        add_password.clicked.connect(self._add_password)
-        add_key = QPushButton("Add Key")
-        add_key.clicked.connect(self._add_key)
-        buttons.addWidget(add_password)
-        buttons.addWidget(add_key)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
-
-        self.table = QTableWidget(0, len(TABLE_HEADERS))
-        self.table.setHorizontalHeaderLabels(list(TABLE_HEADERS))
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.table.verticalHeader().setVisible(False)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.table, 1)
-
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._password_page(), "密码")
+        self.tabs.addTab(self._key_page(), "密钥")
+        self.tabs.addTab(self._plugin_page(), "插件")
+        layout.addWidget(self.tabs, 1)
         self.status = QLabel("")
         layout.addWidget(self.status)
-        path_label = QLabel(f"Encrypted vault: {self.vault.path}")
+        path_label = QLabel(f"加密保险库: {self.vault.path}")
         path_label.setStyleSheet("color: #555;")
         layout.addWidget(path_label)
 
-    def _refresh_table(self) -> None:
+    def _password_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        buttons = QHBoxLayout()
+        add = QPushButton("添加密码")
+        add.clicked.connect(self._add_password)
+        buttons.addWidget(add)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        self.password_table = _make_table(PASSWORD_TABLE_HEADERS)
+        layout.addWidget(self.password_table, 1)
+        return page
+
+    def _key_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        buttons = QHBoxLayout()
+        add = QPushButton("添加密钥")
+        add.clicked.connect(self._add_key)
+        buttons.addWidget(add)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        self.key_table = _make_table(KEY_TABLE_HEADERS)
+        layout.addWidget(self.key_table, 1)
+        return page
+
+    def _plugin_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        hint = QLabel("启用或关闭连接协议。SSH 与 Telnet 以相同方式加载。更改后请重启 MCP 服务器。")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.plugin_table = QTableWidget(0, 4)
+        self.plugin_table.setHorizontalHeaderLabels(("插件", "协议", "已启用", "说明"))
+        self.plugin_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.plugin_table.verticalHeader().setVisible(False)
+        self.plugin_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.plugin_table, 1)
+        return page
+
+    def refresh(self) -> None:
+        self._refresh_credential_tables()
+        self._refresh_plugins()
+
+    def _refresh_credential_tables(self) -> None:
         try:
-            rows = table_rows(self.vault)
+            passwords = password_table_rows(self.vault)
+            keys = key_table_rows(self.vault)
         except VaultError as exc:
             self.status.setText(str(exc))
             return
-        self.table.setRowCount(len(rows))
-        for index, row in enumerate(rows):
-            values = (
-                str(row.get("name") or ""),
-                str(row.get("host") or ""),
-                str(row.get("port") or ""),
-                str(row.get("username") or ""),
-                str(row.get("auth_type") or ""),
-                "yes" if row.get("has_password") else "no",
-                "yes" if row.get("has_private_key") else "no",
-                "yes" if row.get("has_passphrase") else "no",
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.table.setItem(index, column, item)
-        self.status.setText(f"{len(rows)} credential(s) in vault")
-        record_event("gui", "list", names=[row.get("name") for row in rows], count=len(rows))
+        _fill_masked_table(self.password_table, passwords)
+        _fill_masked_table(self.key_table, keys)
+        self.status.setText(f"密码 {len(passwords)} 条，密钥 {len(keys)} 条")
+        record_event(
+            "gui",
+            "list",
+            password_count=len(passwords),
+            key_count=len(keys),
+            names=[row.get("name") for row in passwords + keys],
+        )
+
+    def _refresh_plugins(self) -> None:
+        states = list_plugin_states()
+        self.plugin_table.setRowCount(len(states))
+        for index, info in enumerate(states):
+            name_item = QTableWidgetItem(str(info.get("title") or info.get("id")))
+            name_item.setFlags(name_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            name_item.setData(NAME_ROLE, info.get("id"))
+            proto_item = QTableWidgetItem(str(info.get("id") or ""))
+            proto_item.setFlags(proto_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            desc_item = QTableWidgetItem(str(info.get("description") or ""))
+            desc_item.setFlags(desc_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            checkbox = QCheckBox()
+            checkbox.blockSignals(True)
+            checkbox.setChecked(bool(info.get("enabled")))
+            checkbox.blockSignals(False)
+            plugin_id = str(info.get("id") or "")
+            checkbox.stateChanged.connect(lambda state, pid=plugin_id: self._toggle_plugin(pid, state))
+            self.plugin_table.setItem(index, 0, name_item)
+            self.plugin_table.setItem(index, 1, proto_item)
+            self.plugin_table.setCellWidget(index, 2, checkbox)
+            self.plugin_table.setItem(index, 3, desc_item)
+
+    def _toggle_plugin(self, plugin_id: str, state: int) -> None:
+        enabled = state == Qt.CheckState.Checked.value
+        try:
+            set_plugin_enabled(plugin_id, enabled)
+        except VaultError as exc:
+            QMessageBox.critical(self, "插件", str(exc))
+            return
+        record_event("gui", "plugin", plugin_id=plugin_id, enabled=enabled)
+        self.status.setText(f"插件 {plugin_id} 已{'启用' if enabled else '停用'}。重启 MCP 服务器后工具列表生效。")
 
     def _add_password(self) -> None:
         dialog = AddPasswordDialog(self.vault, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._refresh_table()
+            self.refresh()
 
     def _add_key(self) -> None:
         dialog = AddKeyDialog(self.vault, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._refresh_table()
+            self.refresh()
 
 
 def _gate_window() -> bool:

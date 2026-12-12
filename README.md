@@ -4,8 +4,10 @@ Stdio **MCP server** for Linux hosts you already administer. AI clients such as 
 
 ## What you get
 
-- Named credentials: **add / list / update / delete** (Qt6 table; Add Password / Add Key)
+- Named credentials: **add / list / update / delete** (Qt6 tabs: **密码** / **密钥** / **插件**)
+- Protocol **plugins**: SSH and Telnet load the same way; enable or disable them on the 插件 page
 - SSH: connect/test, run a command, processes, services, disk, memory
+- Telnet: connect/test and send a line
 - Optional remote file read with blocks for shadow files and private keys
 - Encrypted vault at rest; tool results never include secret values
 - Optional **Nuitka** builds: MCP stdio exe and a separate **Qt6 (PySide6)** credential-entry exe
@@ -41,6 +43,7 @@ Secrets are **not** stored in this repo, in `mcp.json`, or in Codex `config.toml
 | Master key (default) | Windows Credential Manager (`linux-mcp-manager` / `vault-key`) |
 | Master key fallback | DPAPI-protected `%APPDATA%\linux-mcp-manager\master.key.dpapi` |
 | TOTP secret | Windows Credential Manager (`linux-mcp-manager` / `totp-secret`), else `%APPDATA%\linux-mcp-manager\totp.secret` |
+| Plugin enable/disable | `%APPDATA%\linux-mcp-manager\plugins.json` (no secrets) |
 
 Optional: set **`LINUX_MCP_VAULT_PASSPHRASE`** in your **Windows user environment** if you want a passphrase you control. Do **not** put it in Cursor or Codex MCP config.
 
@@ -69,7 +72,15 @@ C:\Projects\ai-linux-server-manager\dist\linux-mcp-credentials.exe
 
 **First launch (add TOTP):** the window shows a **QR code**. Open **Google Authenticator → Scan a QR code** and scan it, then type the 6-digit code to finish enrollment. **Later launches:** type the current TOTP to unlock. There is no on-screen rotating code.
 
-After unlock you see a **table of stored credentials** (name, host, port, username, auth type, and whether a password/key/passphrase is stored). Secret values are never shown in the table. Buttons above the table: **Add Password** and **Add Key**. Password and key fields are masked. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`).
+After unlock the window has three tabs:
+
+| Tab | Table columns | Secrets |
+| --- | --- | --- |
+| **密码** | 用户名, 密码, 网址, 备注 | Password column is a mask (`••••••••`), never the real value |
+| **密钥** | 用户名, 密钥, 网址, 备注 | Key column is a mask, never key material |
+| **插件** | 插件, 协议, 已启用, 说明 | Enable/disable **SSH** and **Telnet** (same load path). Restart the MCP server after a change |
+
+Add dialogs still ask for a short **名称** (vault key used by MCP as `credential_name`). 网址 can be `ssh://192.168.65.100:22`, `telnet://host:23`, or a website URL. That writes the same encrypted vault the MCP server uses (`%APPDATA%\linux-mcp-manager\`).
 
 CLI (hidden prompt in your own PowerShell) still works:
 
@@ -98,6 +109,7 @@ Cursor can also call the MCP tool `credentials_add` after this server is enabled
 3. Enroll TOTP in the credential window (Google Authenticator) if you have not already.
 4. `ssh_test` with `credential_name` and `totp` (current Google Authenticator code). If the tool returns `needs_totp`, ask the user for the code and retry.
 5. `linux_disk`, `linux_memory`, `linux_processes`, `linux_services`, `ssh_run`, or `linux_read_file` — same `totp`.
+6. `plugins_list` / `plugins_set_enabled` manage SSH and Telnet. `telnet_test` / `telnet_run` are registered when the Telnet plugin is enabled.
 
 `credentials_update` / `credentials_delete` change the vault. List and status responses never include passwords, key material, or passphrases.
 
@@ -180,7 +192,7 @@ Two onefile binaries (built separately). Windows file icons come from `icon\`:
 | Exe | Role | Icon |
 | --- | --- | --- |
 | `dist\linux-mcp-manager.exe` | Stdio MCP server for Cursor/Codex (console) | `icon\mcp.png` |
-| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). TOTP enroll/unlock, then Add Password / Add Key. Same vault. | `icon\secure.png` |
+| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). TOTP enroll/unlock, then 密码 / 密钥 / 插件 tabs. Same vault. | `icon\secure.png` |
 
 Build only one:
 
@@ -201,18 +213,22 @@ python scripts\build_nuitka.py --mode standalone
 
 | Tool | Role |
 | --- | --- |
-| `vault_status` | Vault path, key backend, credential names |
-| `credentials_add` | Store a named SSH credential |
+| `vault_status` | Vault path, key backend, credential names, plugins |
+| `credentials_add` | Store a named credential (`host`/`url`, password or key) |
 | `credentials_list` | Metadata only |
-| `credentials_update` | Change host/user/secret fields; secrets not returned |
+| `credentials_update` | Change host/user/url/notes/secret fields; secrets not returned |
 | `credentials_delete` | Remove a named credential |
-| `ssh_test` | Connect; requires `totp` from Google Authenticator |
-| `ssh_run` | Run a command; requires `totp` |
-| `linux_processes` | `ps aux` (requires `totp`) |
-| `linux_services` | `systemctl` or `service --status-all` (requires `totp`) |
-| `linux_disk` | `df -hT` (requires `totp`) |
-| `linux_memory` | `free -h` / `/proc/meminfo` (requires `totp`) |
-| `linux_read_file` | Small absolute paths; blocks private keys and shadow files (requires `totp`) |
+| `plugins_list` | SSH, Telnet, and whether each is enabled |
+| `plugins_set_enabled` | Enable or disable a plugin; restart MCP to reload tools |
+| `ssh_test` | SSH connect; requires `totp` (SSH plugin) |
+| `ssh_run` | Run a command; requires `totp` (SSH plugin) |
+| `linux_processes` | `ps aux` (requires `totp`; SSH plugin) |
+| `linux_services` | `systemctl` or `service --status-all` (requires `totp`; SSH plugin) |
+| `linux_disk` | `df -hT` (requires `totp`; SSH plugin) |
+| `linux_memory` | `free -h` / `/proc/meminfo` (requires `totp`; SSH plugin) |
+| `linux_read_file` | Small absolute paths; blocks private keys and shadow files (requires `totp`; SSH plugin) |
+| `telnet_test` | Telnet connect; requires `totp` (Telnet plugin) |
+| `telnet_run` | Send a line over Telnet; requires `totp` (Telnet plugin) |
 
 ## TOTP (Google Authenticator)
 

@@ -15,6 +15,8 @@ EXPECTED_TOOLS = {
     "credentials_list",
     "credentials_update",
     "credentials_delete",
+    "plugins_list",
+    "plugins_set_enabled",
     "ssh_test",
     "ssh_run",
     "linux_processes",
@@ -22,6 +24,8 @@ EXPECTED_TOOLS = {
     "linux_disk",
     "linux_memory",
     "linux_read_file",
+    "telnet_test",
+    "telnet_run",
 }
 
 

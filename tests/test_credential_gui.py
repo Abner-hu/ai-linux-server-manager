@@ -4,7 +4,16 @@ import json
 
 import pytest
 
-from linux_mcp_manager.credential_ops import public_summary, save_credential, table_rows
+from linux_mcp_manager.credential_ops import (
+    KEY_TABLE_HEADERS,
+    PASSWORD_TABLE_HEADERS,
+    SECRET_MASK,
+    key_table_rows,
+    password_table_rows,
+    public_summary,
+    save_credential,
+    table_rows,
+)
 from linux_mcp_manager.vault import Vault, VaultError
 
 
@@ -64,7 +73,83 @@ def test_table_rows_are_metadata_only(isolated_vault):
     assert "private_key" not in rows[0]
 
 
+def test_password_and_key_tabs_mask_secrets(isolated_vault, tmp_path):
+    vault = Vault()
+    save_credential(
+        name="web",
+        username="debian",
+        url="ssh://192.168.65.100:22",
+        notes="titan box",
+        password=SECRET,
+        vault=vault,
+    )
+    key_file = tmp_path / "id_test"
+    key_file.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nfake-gui-key-material\n-----END OPENSSH PRIVATE KEY-----\n")
+    save_credential(
+        name="deploy",
+        username="deploy",
+        url="ssh://10.0.0.9:22",
+        notes="ci",
+        key_path=str(key_file),
+        vault=vault,
+    )
+    passwords = password_table_rows(vault)
+    keys = key_table_rows(vault)
+    dumped = json.dumps(passwords) + json.dumps(keys)
+    assert SECRET not in dumped
+    assert "fake-gui-key-material" not in dumped
+    assert PASSWORD_TABLE_HEADERS == ("用户名", "密码", "网址", "备注")
+    assert KEY_TABLE_HEADERS == ("用户名", "密钥", "网址", "备注")
+    assert passwords[0]["username"] == "debian"
+    assert passwords[0]["secret_mask"] == SECRET_MASK
+    assert passwords[0]["url"] == "ssh://192.168.65.100:22"
+    assert passwords[0]["notes"] == "titan box"
+    assert keys[0]["username"] == "deploy"
+    assert keys[0]["secret_mask"] == SECRET_MASK
+    assert "private_key" not in keys[0]
+
+
 def test_gui_add_requires_secret(isolated_vault):
     vault = Vault()
     with pytest.raises(VaultError):
         save_credential(name="empty", host="h", username="u", vault=vault)
+
+
+def test_qt_tabs_mask_secrets_and_list_plugins(isolated_vault, monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QCheckBox
+
+    from linux_mcp_manager.credential_gui import CredentialWindow
+
+    app = QApplication.instance() or QApplication(["linux-mcp-test"])
+    vault = Vault()
+    save_credential(
+        name="lan65",
+        username="debian",
+        url="ssh://192.168.65.100:22",
+        notes="lab",
+        password=SECRET,
+        vault=vault,
+    )
+    window = CredentialWindow(vault=vault)
+    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == ["密码", "密钥", "插件"]
+    headers = [window.password_table.horizontalHeaderItem(i).text() for i in range(window.password_table.columnCount())]
+    assert headers == ["用户名", "密码", "网址", "备注"]
+    key_headers = [window.key_table.horizontalHeaderItem(i).text() for i in range(window.key_table.columnCount())]
+    assert key_headers == ["用户名", "密钥", "网址", "备注"]
+    assert window.password_table.rowCount() == 1
+    assert window.password_table.item(0, 0).text() == "debian"
+    assert window.password_table.item(0, 1).text() == SECRET_MASK
+    assert SECRET not in window.password_table.item(0, 1).text()
+    assert window.password_table.item(0, 2).text() == "ssh://192.168.65.100:22"
+    assert window.password_table.item(0, 3).text() == "lab"
+    plugin_ids = [
+        window.plugin_table.item(row, 1).text() for row in range(window.plugin_table.rowCount())
+    ]
+    assert plugin_ids == ["ssh", "telnet"]
+    checkbox = window.plugin_table.cellWidget(0, 2)
+    assert isinstance(checkbox, QCheckBox)
+    assert checkbox.isChecked()
+    window.close()
+    app.processEvents()
