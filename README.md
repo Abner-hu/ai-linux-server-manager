@@ -175,12 +175,12 @@ pip install -e ".[build]"
 python scripts\build_nuitka.py
 ```
 
-Two onefile binaries (built separately):
+Two onefile binaries (built separately). Windows file icons come from `icon\`:
 
-| Exe | Role |
-| --- | --- |
-| `dist\linux-mcp-manager.exe` | Stdio MCP server for Cursor/Codex (console) |
-| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). TOTP enroll/unlock, then Add Password / Add Key. Same vault. |
+| Exe | Role | Icon |
+| --- | --- | --- |
+| `dist\linux-mcp-manager.exe` | Stdio MCP server for Cursor/Codex (console) | `icon\mcp.png` |
+| `dist\linux-mcp-credentials.exe` | Qt6 (PySide6) credential window (no console). TOTP enroll/unlock, then Add Password / Add Key. Same vault. | `icon\secure.png` |
 
 Build only one:
 
